@@ -22,8 +22,6 @@ import { NavigationTab } from '../types';
 interface CodingLabViewProps {
   onNavigateToNote?: (noteId: string) => void;
   onNavigateTab?: (tab: NavigationTab) => void;
-  onToggleSidebar?: () => void;
-  isSidebarOpen?: boolean;
   onRecordCodingRun?: (details: {
     programId: string;
     title: string;
@@ -340,7 +338,7 @@ using namespace std;
 
 int main() {
     // Write any C++ DSA code here!
-    cout << "Hello AlgoPath!" << endl;
+    cout << "Hello TraceON!" << endl;
 
     return 0;
 }`
@@ -953,8 +951,6 @@ export function generateTraceForCpp(rawCode: string): TraceStep[] {
 export const CodingLabView: React.FC<CodingLabViewProps> = ({
   onNavigateToNote,
   onNavigateTab,
-  onToggleSidebar,
-  isSidebarOpen,
   onRecordCodingRun
 }) => {
   // Active Code in VS Code Editor
@@ -1221,55 +1217,23 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
 
       {/* 1. TOP HEADER BAR */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
-        <div className="flex items-start sm:items-center gap-3.5">
-          {/* THE 3 BARS (☰) BUTTON */}
-          {onToggleSidebar && (
-            <button
-              onClick={onToggleSidebar}
-              className={`p-2.5 sm:p-3 rounded-2xl border-2 shadow-sm flex items-center justify-center transition-all group cursor-pointer flex-shrink-0 mt-1 sm:mt-0 ${
-                isSidebarOpen
-                  ? 'bg-cyan-50 border-cyan-400 text-cyan-950 ring-2 ring-cyan-400/20'
-                  : 'bg-white hover:bg-slate-50 border-slate-300 hover:border-cyan-500 text-slate-900'
-              }`}
-              title="Menu (3 bars)"
-              aria-label="Toggle navigation menu"
-            >
-              <svg
-                className={`w-5 h-5 transition-colors ${
-                  isSidebarOpen ? 'text-cyan-600' : 'text-slate-900 group-hover:text-cyan-600'
-                }`}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <line x1="3" y1="6" x2="21" y2="6" />
-                <line x1="3" y1="12" x2="21" y2="12" />
-                <line x1="3" y1="18" x2="21" y2="18" />
-              </svg>
-            </button>
-          )}
-
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono font-bold uppercase tracking-wider text-cyan-700 bg-cyan-50 px-2.5 py-0.5 rounded border border-cyan-200">
-                Coding Lab
-              </span>
-              <span className="text-slate-300">&bull;</span>
-              <span className="text-xs font-mono text-slate-600 font-bold flex items-center gap-1.5">
-                <Cpu className="w-3.5 h-3.5 text-cyan-600" />
-                <span>Compiler: Clang 16 / GCC 13 (C++20 ISO Standard)</span>
-              </span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black text-slate-950 tracking-tight">
-              VS Code C++ Editor &amp; Per-Iteration Execution Visualizer
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-600 font-medium max-w-2xl">
-              Write any C++ code. Live compiler diagnostics catch syntax and runtime errors with DoubtTrace tips, while the visualizer renders your memory step-by-step.
-            </p>
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-mono font-bold uppercase tracking-wider text-cyan-700 bg-cyan-50 px-2.5 py-0.5 rounded border border-cyan-200">
+              Coding Lab
+            </span>
+            <span className="text-slate-300">&bull;</span>
+            <span className="text-xs font-mono text-slate-600 font-bold flex items-center gap-1.5">
+              <Cpu className="w-3.5 h-3.5 text-cyan-600" />
+              <span>Compiler: Clang 16 / GCC 13 (C++20 ISO Standard)</span>
+            </span>
           </div>
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-950 tracking-tight">
+            VS Code C++ Editor &amp; Per-Iteration Execution Visualizer
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-600 font-medium max-w-2xl">
+            Write any C++ code. Live compiler diagnostics catch syntax and runtime errors with DoubtTrace tips, while the visualizer renders your memory step-by-step.
+          </p>
         </div>
 
         {/* Header Right Actions */}

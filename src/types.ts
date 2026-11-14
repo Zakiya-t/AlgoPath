@@ -1,5 +1,5 @@
 // =========================================================================
-// AlgoPath: Core Type Definitions for Two-Environment Learning Architecture
+// TraceON: Core Type Definitions for Two-Environment Learning Architecture
 // Dimension 1: DSA Knowledge Space (Theory, Notes, Conceptual Practice)
 // Dimension 2: DSA Coding Lab (C++ Implementation, Execution, Visualizer)
 // =========================================================================
@@ -192,6 +192,11 @@ export interface StudentProfile {
   name: string;
   levelBadge: string;
   streakDays: number;
+  bestStreak?: number;
+  lastActiveDate?: string | null;
+  selfAssessedTier?: 'basic' | 'intermediate' | 'advanced' | null;
+  diagnosticCompleted?: boolean;
+  diagnosticScore?: number | null;
   accuracyRate: number;
   nextRecommendedStep: {
     module: string;
@@ -222,6 +227,10 @@ export interface StudentDashboardData {
   streakDays: number;
   bestStreak: number;
   activeDays: number;
+  lastActiveDate?: string | null;
+  selfAssessedTier?: 'basic' | 'intermediate' | 'advanced' | null;
+  diagnosticCompleted: boolean;
+  diagnosticScore?: number | null;
 
   // Gamified Metrics
   dsaEloRating: number;         // Starts at 800

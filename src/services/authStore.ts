@@ -1,20 +1,25 @@
 import { StudentProfile } from '../types';
 import { supabase, isSupabaseConfigured } from './supabase';
 
-const STORAGE_KEY = 'algopath_student_session';
+const STORAGE_KEY = 'traceon_student_session';
 
 export const createDefaultProfile = (email: string, name: string, id?: string): StudentProfile => {
   return {
     id: id || `usr_${Date.now()}`,
     email,
     name: name || email.split('@')[0],
-    levelBadge: 'Tier 1: Foundations',
-    streakDays: 1,
+    levelBadge: 'Uncalibrated (Select Tier)',
+    streakDays: 0,
+    bestStreak: 0,
+    lastActiveDate: null,
+    selfAssessedTier: null,
+    diagnosticCompleted: false,
+    diagnosticScore: null,
     accuracyRate: 0,
     nextRecommendedStep: {
-      module: 'Module 01: Foundations',
-      topic: 'Variables & Memory Addressing',
-      estimatedMinutes: 15
+      module: 'Initial Assessment',
+      topic: 'Baseline Placement Diagnostic',
+      estimatedMinutes: 65
     },
     masteredConcepts: [],
     activeMisconceptions: [],
@@ -31,7 +36,7 @@ export const createDefaultProfile = (email: string, name: string, id?: string): 
 
 export const getSavedProfile = (): StudentProfile | null => {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('algopath_student_session');
     if (!raw) return null;
     return JSON.parse(raw);
   } catch (e) {
@@ -51,6 +56,7 @@ export const saveProfile = (profile: StudentProfile): void => {
 export const clearSavedProfile = (): void => {
   try {
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem('algopath_student_session');
   } catch (e) {
     console.error('Failed to clear profile:', e);
   }
@@ -153,7 +159,7 @@ export const authService = {
       return null; // Will redirect via OAuth
     }
     const profile = createDefaultProfile(
-      `dev_${provider}@algopath.io`,
+      `dev_${provider}@traceon.io`,
       provider === 'github' ? 'GitHub C++ Dev' : 'Google Scholar'
     );
     saveProfile(profile);

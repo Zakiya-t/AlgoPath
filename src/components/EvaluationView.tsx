@@ -6,19 +6,21 @@ import {
   XCircle,
   RotateCcw,
   ArrowRight,
+  ArrowLeft,
   BookOpen,
   Award,
   AlertTriangle,
-  ShieldCheck
+  ShieldCheck,
+  Sparkles
 } from 'lucide-react';
-import { AssessmentRecord } from '../types';
+import { AssessmentRecord, NavigationTab } from '../types';
+import { BASIC_DIAGNOSTIC_BANK, INTERMEDIATE_DIAGNOSTIC_BANK, ADVANCED_DIAGNOSTIC_BANK } from '../data/diagnosticBanks';
 
 interface EvaluationViewProps {
   initialTopicId?: string;
   onNavigateToNote: (noteId: string) => void;
+  onNavigateTab?: (tab: NavigationTab) => void;
   onRecordAssessment?: (record: AssessmentRecord) => void;
-  onToggleSidebar?: () => void;
-  isSidebarOpen?: boolean;
 }
 
 interface EvaluationQuestion {
@@ -130,24 +132,100 @@ std::cout << counter;`,
   }
 ];
 
+const mapBankToEvaluationQuestions = (
+  bank: typeof BASIC_DIAGNOSTIC_BANK,
+  topicId: string,
+  levelName: string,
+  noteId: string = 'F01'
+): EvaluationQuestion[] => [
+  ...bank.questions.map((q, idx) => ({
+    id: q.id,
+    topicId,
+    topicName: `${levelName} (Q${idx + 1} - Sec ${q.section})`,
+    type: (q.format === 'predict_output'
+      ? 'output'
+      : q.format === 'find_bug'
+      ? 'error'
+      : 'concept') as 'concept' | 'output' | 'error' | 'reasoning',
+    question: q.stem,
+    codeSnippet: q.code && q.code.length > 0 ? q.code.join('\n') : undefined,
+    options: q.options.map((o) => o.text),
+    correctAnswer: q.options.find((o) => o.id === q.answer)?.text || '',
+    hint: 'Review C++17 evaluation, memory constraints, and pointer rules.',
+    misconceptionTag: q.options.find((o) => o.misconception)?.misconception || 'Concept Reasoning Gap',
+    explanation: q.explanation,
+    recommendedNoteId: noteId,
+    recommendedNoteSection: `${levelName} Foundations`
+  })),
+  ...bank.coding_tasks.map((t, idx) => ({
+    id: t.id,
+    topicId,
+    topicName: `Coding Task ${idx + 1}: ${t.title}`,
+    type: 'reasoning' as const,
+    question: `[Practical C++ Task] ${t.statement}\n\nConstraints: ${t.constraints}\n\nInput: ${t.input_format}\nOutput: ${t.output_format}`,
+    codeSnippet: `// Reference Solution Implementation:\n${t.reference_solution.join('\n')}`,
+    options: [
+      'Passes all edge cases (null pointer, empty container, negative bounds, single element)',
+      'Partial implementation: Fails edge case / empty input',
+      'Partial implementation: Off-by-one boundary on edge cases',
+      'Unattempted / Needs guided tutorial'
+    ],
+    correctAnswer: 'Passes all edge cases (null pointer, empty container, negative bounds, single element)',
+    hint: `Optimal Time: ${t.complexity.time}, Space: ${t.complexity.space}`,
+    misconceptionTag: 'Coding Implementation & Edge Case Handling',
+    explanation: `Target Complexity: Time ${t.complexity.time}, Space ${t.complexity.space}. Notice constraints and boundary cases.`,
+    recommendedNoteId: noteId,
+    recommendedNoteSection: 'Practical Implementation & Invariants'
+  }))
+];
+
+const ALL_EVALUATION_QUESTIONS: EvaluationQuestion[] = [
+  ...mapBankToEvaluationQuestions(BASIC_DIAGNOSTIC_BANK, 'DIAG_BASIC', 'Basic Foundation Check', 'F01'),
+  ...mapBankToEvaluationQuestions(INTERMEDIATE_DIAGNOSTIC_BANK, 'DIAG_INTERMEDIATE', 'Intermediate Diagnostic', 'M02'),
+  ...mapBankToEvaluationQuestions(ADVANCED_DIAGNOSTIC_BANK, 'DIAG_ADVANCED', 'Advanced Diagnostic', 'M03'),
+  ...EVALUATION_BANK
+];
+
 export const EvaluationView: React.FC<EvaluationViewProps> = ({
-  initialTopicId = 'F01',
+  initialTopicId = 'DIAG_BASIC',
   onNavigateToNote,
-  onRecordAssessment,
-  onToggleSidebar,
-  isSidebarOpen
+  onNavigateTab,
+  onRecordAssessment
 }) => {
+  const [activePart, setActivePart] = useState<'initial' | 'practice' | 'evaluation'>('initial');
   const [selectedTopicId, setSelectedTopicId] = useState<string>(initialTopicId);
-  const [activeMode, setActiveMode] = useState<'practice' | 'test'>('practice');
+  const [selectedLevel, setSelectedLevel] = useState<'basic' | 'intermediate' | 'advanced'>(() => {
+    if (initialTopicId === 'DIAG_INTERMEDIATE') return 'intermediate';
+    if (initialTopicId === 'DIAG_ADVANCED') return 'advanced';
+    return 'basic';
+  });
+  const [isInsideTest, setIsInsideTest] = useState<boolean>(false);
+  const [activeMode, setActiveMode] = useState<'practice' | 'test'>('test');
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState<number>(0);
   const [userAnswers, setUserAnswers] = useState<Record<string, string>>({});
   const [showHint, setShowHint] = useState<boolean>(false);
   const [testSubmitted, setTestSubmitted] = useState<boolean>(false);
-  const [timeLeftSeconds, setTimeLeftSeconds] = useState<number>(300); // 5 minutes
+  const [timeLeftSeconds, setTimeLeftSeconds] = useState<number>(3600); // exactly 60 minutes
 
   // Filter questions for active topic
-  const questions = EVALUATION_BANK.filter((q) => q.topicId === selectedTopicId);
+  const questions = ALL_EVALUATION_QUESTIONS.filter((q) => q.topicId === selectedTopicId);
   const currentQ = questions[currentQuestionIndex] || questions[0];
+
+  useEffect(() => {
+    if (initialTopicId) {
+      setSelectedTopicId(initialTopicId);
+      if (initialTopicId.startsWith('DIAG_')) {
+        setActivePart('initial');
+        setActiveMode('test');
+        setTimeLeftSeconds(3600);
+        if (initialTopicId === 'DIAG_INTERMEDIATE') setSelectedLevel('intermediate');
+        else if (initialTopicId === 'DIAG_ADVANCED') setSelectedLevel('advanced');
+        else setSelectedLevel('basic');
+      } else {
+        setActivePart('practice');
+      }
+    }
+  }, [initialTopicId]);
 
   // Timer countdown for Timed Test Mode
   useEffect(() => {
@@ -217,18 +295,24 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
       }
     });
 
+    const isDiagnostic = selectedTopicId.startsWith('DIAG_');
     const scorePct = Math.round((correctCount / questions.length) * 100);
+    const diagTitle = selectedTopicId === 'DIAG_INTERMEDIATE'
+      ? 'TraceON Intermediate Potential Check'
+      : selectedTopicId === 'DIAG_ADVANCED'
+      ? 'TraceON Advanced Potential Check'
+      : 'TraceON Foundation Check: Basic Diagnostic';
 
     if (onRecordAssessment) {
       onRecordAssessment({
         id: `eval_${Date.now()}`,
-        title: currentQ.topicName,
+        title: isDiagnostic ? diagTitle : currentQ.topicName,
         mode: activeMode,
         score: scorePct,
         date: 'Just now',
-        topic: selectedTopicId,
+        topic: isDiagnostic ? `${selectedLevel.toUpperCase()} Diagnostic` : selectedTopicId,
         topicId: selectedTopicId,
-        topicName: currentQ.topicName,
+        topicName: isDiagnostic ? diagTitle : currentQ.topicName,
         scorePercentage: scorePct,
         totalQuestions: questions.length,
         correctCount,
@@ -266,151 +350,389 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
       
       {/* 1. Header & Mode Switcher */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-slate-200/90">
-        <div className="flex items-start sm:items-center gap-3.5">
-          {/* THE 3 BARS (☰) BUTTON */}
-          {onToggleSidebar && (
-            <button
-              onClick={onToggleSidebar}
-              className={`p-2.5 sm:p-3 rounded-2xl border-2 shadow-sm flex items-center justify-center transition-all group cursor-pointer flex-shrink-0 mt-1 sm:mt-0 ${
-                isSidebarOpen
-                  ? 'bg-emerald-50 border-emerald-400 text-emerald-950 ring-2 ring-emerald-400/20'
-                  : 'bg-white hover:bg-slate-50 border-slate-300 hover:border-emerald-500 text-slate-900'
-              }`}
-              title="Menu (3 bars)"
-              aria-label="Toggle navigation menu"
-            >
-              <svg
-                className={`w-5 h-5 transition-colors ${isSidebarOpen ? 'text-emerald-600' : 'text-slate-900 group-hover:text-emerald-600'}`}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <line x1="3" y1="6" x2="21" y2="6" />
-                <line x1="3" y1="12" x2="21" y2="12" />
-                <line x1="3" y1="18" x2="21" y2="18" />
-              </svg>
-            </button>
-          )}
-
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
-                Evaluation &amp; Diagnostics
-              </span>
-              <span className="text-slate-300">&bull;</span>
-              <span className="text-xs font-mono text-slate-500 font-semibold">
-                {activeMode === 'practice' ? 'Practice Mode (Learning with Hints)' : 'Test Mode (Timed Diagnostic Assessment)'}
-              </span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-              Conceptual Knowledge Evaluation
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-600 font-medium">
-              Verify actual understanding before practical C++ coding. Practice mode offers unlimited hints; Test mode provides timed independent scoring.
-            </p>
-          </div>
-        </div>
-
-        {/* Dual Mode Toggle Pill */}
-        <div className="flex items-center bg-slate-100 p-1.5 rounded-2xl border border-slate-200 self-start md:self-auto shadow-xs">
-          <button
-            onClick={() => {
-              setActiveMode('practice');
-              setTestSubmitted(false);
-              setShowHint(false);
-            }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-              activeMode === 'practice'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Lightbulb className="w-3.5 h-3.5" />
-            <span>Practice Mode</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveMode('test');
-              handleStartTest();
-            }}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-              activeMode === 'test'
-                ? 'bg-cyan-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Timer className="w-3.5 h-3.5" />
-            <span>Timed Test Mode</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 2. Topic Selector Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <span className="text-xs font-mono text-slate-500 uppercase tracking-wider font-bold">
-            Active Topic:
-          </span>
+        <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                setSelectedTopicId('F01');
-                setCurrentQuestionIndex(0);
-                setUserAnswers({});
-                setTestSubmitted(false);
-              }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-mono font-bold transition-all ${
-                selectedTopicId === 'F01'
-                  ? 'bg-emerald-50 text-emerald-800 border-2 border-emerald-400 shadow-xs'
-                  : 'bg-slate-50 text-slate-600 hover:text-slate-900 border border-slate-200'
-              }`}
-            >
-              F01: Variables &amp; Data Types
-            </button>
-            <span className="text-xs font-mono text-slate-500">
-              ({questions.length} questions available)
+            <span className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
+              Evaluation &amp; Diagnostics Engine
+            </span>
+            <span className="text-slate-300">&bull;</span>
+            <span className="text-xs font-mono text-slate-500 font-semibold">
+              {activePart === 'initial'
+                ? 'Part 1: Initial Potential Assessment (60 Min)'
+                : activePart === 'practice'
+                ? 'Part 2: Topic Practice Tests'
+                : 'Part 3: Formal Evaluation & Lab Exams'}
             </span>
           </div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            {activePart === 'initial'
+              ? 'Initial Potential Assessment'
+              : activePart === 'practice'
+              ? 'Topic Practice Tests'
+              : 'Formal Evaluation & Lab Exams'}
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-600 font-medium">
+            {activePart === 'initial'
+              ? 'Checking your baseline potential across Knowledge, Tracing, Debugging, Reasoning, and C++ Implementation.'
+              : activePart === 'practice'
+              ? 'Topic-by-topic drill tests to reinforce your understanding during practice.'
+              : 'High-stakes milestone examinations and college lab assessments with strict scoring.'}
+          </p>
         </div>
-
-        {/* Test Timer indicator (if test mode) */}
-        {activeMode === 'test' && !testSubmitted && (
-          <div className="flex items-center gap-2 bg-cyan-50 border border-cyan-300 px-3.5 py-1.5 rounded-xl font-mono text-xs text-cyan-800 font-bold">
-            <Timer className="w-4 h-4 text-cyan-600 animate-spin" />
-            <span>Time Remaining: <strong>{formatTime(timeLeftSeconds)}</strong></span>
-          </div>
-        )}
       </div>
 
+      {!isInsideTest ? (
+        /* =====================================================================
+            2. THE 3 BOX TYPES: INITIAL, PRACTICE, EVALUATION (OVERVIEW SCREEN)
+            ===================================================================== */
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            
+            {/* Box 1: Initial Assessment (Potential Check) */}
+            <div
+              onClick={() => {
+                setActivePart('initial');
+                const topic = selectedLevel === 'intermediate' ? 'DIAG_INTERMEDIATE' : selectedLevel === 'advanced' ? 'DIAG_ADVANCED' : 'DIAG_BASIC';
+                setSelectedTopicId(topic);
+              }}
+              className={`p-6 rounded-3xl border-2 transition-all relative flex flex-col justify-between space-y-5 ${
+                activePart === 'initial'
+                  ? 'bg-gradient-to-br from-emerald-50 via-teal-50/40 to-white border-emerald-500 shadow-xl shadow-emerald-500/10 ring-2 ring-emerald-400/20'
+                  : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-emerald-300 shadow-xs cursor-pointer'
+              }`}
+            >
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-mono font-extrabold uppercase px-2.5 py-0.5 rounded-full border bg-emerald-600 text-white border-emerald-600">
+                    Part 01 &bull; Baseline
+                  </span>
+                  <span className="text-[11px] font-mono font-bold text-slate-500 flex items-center gap-1">
+                    <Timer className="w-3.5 h-3.5 text-emerald-600" />
+                    60 Mins Timed
+                  </span>
+                </div>
+
+                <div>
+                  <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-emerald-600" />
+                    Initial Assessment
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                    Checks your baseline potential based on your chosen starting level. Calibrates tier badge, radar skills, and earns your 1st streak.
+                  </p>
+                </div>
+
+                {/* ONLY Chosen Level Displayed - Exactly what user requested: "chosen should be level chosen: basic like that, NOT showing others" */}
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-mono text-slate-500 uppercase font-bold">Level Chosen:</span>
+                    <span className="px-3 py-1 rounded-full text-xs font-mono font-black bg-emerald-100 text-emerald-800 border border-emerald-300 capitalize flex items-center gap-1.5 shadow-xs">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                      {selectedLevel} (Tier {selectedLevel === 'basic' ? '1' : selectedLevel === 'intermediate' ? '2' : '3'})
+                    </span>
+                  </div>
+                  <span className="text-xs font-mono font-bold text-emerald-700">32 Items</span>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActivePart('initial');
+                    const topic = selectedLevel === 'intermediate' ? 'DIAG_INTERMEDIATE' : selectedLevel === 'advanced' ? 'DIAG_ADVANCED' : 'DIAG_BASIC';
+                    setSelectedTopicId(topic);
+                    setIsInsideTest(true);
+                    setCurrentQuestionIndex(0);
+                    setUserAnswers({});
+                    setTestSubmitted(false);
+                    setTimeLeftSeconds(3600);
+                  }}
+                  className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-mono font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-md hover:shadow-emerald-600/25 transition-all cursor-pointer"
+                >
+                  <span>Go Inside {selectedLevel.toUpperCase()} Test (60 Mins, 32 Qs)</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Box 2: Practice Tests */}
+            <div
+              onClick={() => {
+                setActivePart('practice');
+                setSelectedTopicId('F01');
+              }}
+              className={`p-6 rounded-3xl border-2 transition-all relative flex flex-col justify-between space-y-5 ${
+                activePart === 'practice'
+                  ? 'bg-gradient-to-br from-emerald-50 via-teal-50/40 to-white border-emerald-500 shadow-xl shadow-emerald-500/10 ring-2 ring-emerald-400/20'
+                  : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-emerald-300 shadow-xs cursor-pointer'
+              }`}
+            >
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-mono font-extrabold uppercase px-2.5 py-0.5 rounded-full border bg-blue-50 text-blue-800 border-blue-200">
+                    Part 02 &bull; Drills
+                  </span>
+                  <span className="text-[11px] font-mono font-bold text-slate-500">
+                    Self-Paced
+                  </span>
+                </div>
+
+                <div>
+                  <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                    <BookOpen className="w-4 h-4 text-blue-600" />
+                    Practice Tests
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                    Untimed topic-by-topic drills to reinforce core intuition across Programming Foundations, Arrays, Pointers, Linked Lists, Stacks, and Queues.
+                  </p>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-mono">
+                  <span className="text-slate-600 font-bold">6 Core Topics Available</span>
+                  <span className="text-blue-700 font-bold">Instant Explanations</span>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActivePart('practice');
+                    setSelectedTopicId('F01');
+                    setIsInsideTest(true);
+                    setCurrentQuestionIndex(0);
+                    setUserAnswers({});
+                    setTestSubmitted(false);
+                  }}
+                  className="w-full py-3 px-4 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-mono font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-md hover:shadow-blue-600/25 transition-all cursor-pointer"
+                >
+                  <span>Go Inside Practice Drills →</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Box 3: Formal Evaluation & Lab Exams */}
+            <div
+              onClick={() => {
+                setActivePart('evaluation');
+              }}
+              className={`p-6 rounded-3xl border-2 transition-all relative flex flex-col justify-between space-y-5 ${
+                activePart === 'evaluation'
+                  ? 'bg-gradient-to-br from-emerald-50 via-teal-50/40 to-white border-emerald-500 shadow-xl shadow-emerald-500/10 ring-2 ring-emerald-400/20'
+                  : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-emerald-300 shadow-xs cursor-pointer'
+              }`}
+            >
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-mono font-extrabold uppercase px-2.5 py-0.5 rounded-full border bg-purple-50 text-purple-800 border-purple-200">
+                    Part 03 &bull; Milestone
+                  </span>
+                  <span className="text-[11px] font-mono font-bold text-slate-500">
+                    Graded &bull; Lab Exams
+                  </span>
+                </div>
+
+                <div>
+                  <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                    <Award className="w-4 h-4 text-purple-600" />
+                    Evaluation Tests
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                    Formal examination papers with hidden test suites. Complete these to earn verified academic credentials and test your college lab specifications.
+                  </p>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-mono">
+                  <span className="text-slate-600 font-bold">Lab 03 &bull; Midterm &bull; Final</span>
+                  <span className="text-purple-700 font-bold">Strict Grading</span>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActivePart('evaluation');
+                    setIsInsideTest(true);
+                    setTestSubmitted(false);
+                  }}
+                  className="w-full py-3 px-4 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-mono font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-md hover:shadow-purple-600/25 transition-all cursor-pointer"
+                >
+                  <span>Go Inside Evaluation Exams →</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* =====================================================================
+            3. INSIDE TEST VIEW (BREADCRUMB HEADER + QUESTIONS / EXAMS)
+            ===================================================================== */
+        <div className="space-y-6">
+          {/* Breadcrumb Header Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => setIsInsideTest(false)}
+                className="px-3.5 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-mono font-bold text-slate-700 flex items-center gap-1.5 transition-all cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back to Overview</span>
+              </button>
+              <div className="h-4 w-px bg-slate-200 hidden sm:block" />
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-mono font-black uppercase text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
+                  {activePart === 'initial'
+                    ? `${selectedLevel.toUpperCase()} ASSESSMENT`
+                    : activePart === 'practice'
+                    ? 'PRACTICE DRILLS'
+                    : 'FORMAL EVALUATION'}
+                </span>
+                <span className="text-xs font-mono text-slate-500">
+                  {activePart === 'initial' ? '32 Items • 30 MCQs + 2 Coding Tasks' : currentQ.topicName}
+                </span>
+              </div>
+            </div>
+
+            {activePart === 'initial' && !testSubmitted && (
+              <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-300 px-3.5 py-1.5 rounded-xl font-mono text-xs text-emerald-950 font-bold self-start sm:self-auto">
+                <Timer className="w-4 h-4 text-emerald-600 animate-spin" />
+                <span>Time Remaining: <strong className="text-sm font-black">{formatTime(timeLeftSeconds)}</strong></span>
+              </div>
+            )}
+          </div>
+
+          {/* Practice Mode Topic Selector Pill Bar */}
+          {activePart === 'practice' && (
+            <div className="flex flex-wrap items-center gap-2 p-3 bg-slate-100/80 rounded-2xl border border-slate-200">
+              <span className="text-xs font-mono font-bold text-slate-500 uppercase px-2">Topic:</span>
+              {[
+                { id: 'F01', name: 'Foundations (F01)' },
+                { id: 'M01', name: 'Arrays & Strings (M01)' },
+                { id: 'M02', name: 'Pointers & Dynamic Mem (M02)' },
+                { id: 'M03', name: 'Linked Lists (M03)' },
+                { id: 'M04', name: 'Stacks & Recursion (M04)' },
+                { id: 'M05', name: 'Queues & Deques (M05)' }
+              ].map((topic) => (
+                <button
+                  key={topic.id}
+                  onClick={() => {
+                    setSelectedTopicId(topic.id);
+                    setCurrentQuestionIndex(0);
+                    setUserAnswers({});
+                    setTestSubmitted(false);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer ${
+                    selectedTopicId === topic.id
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'bg-white hover:bg-slate-200 text-slate-700 border border-slate-200'
+                  }`}
+                >
+                  {topic.name}
+                </button>
+              ))}
+            </div>
+          )}
+
       {/* 3. Main Evaluation Stage or Results Screen */}
-      {!testSubmitted ? (
-        <div className="grid lg:grid-cols-12 gap-8 items-start">
+      {activePart === 'evaluation' ? (
+        <div className="space-y-6">
+          <div className="p-6 sm:p-8 rounded-3xl bg-slate-900 text-white border-2 border-slate-800 space-y-2">
+            <span className="text-xs font-mono font-bold uppercase text-emerald-400 bg-emerald-500/20 px-2.5 py-0.5 rounded border border-emerald-400/30">
+              Formal Milestone &amp; Lab Exams
+            </span>
+            <h3 className="text-xl sm:text-2xl font-black text-white">Graded Module Examinations</h3>
+            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
+              Formal timed assessments with hidden test suites. Complete these to earn verified academic credentials, test your college lab specifications, and track gradebook results.
+            </p>
+          </div>
+
+          <div className="grid md:grid-cols-3 gap-6">
+            {/* Exam 1 */}
+            <div className="p-6 rounded-3xl bg-white border-2 border-slate-200 shadow-md space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-mono font-bold uppercase px-2.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  Exam 01
+                </span>
+                <span className="text-xs font-mono text-slate-500">45 Min &bull; Graded</span>
+              </div>
+              <div>
+                <h4 className="text-base font-black text-slate-900">Programming Foundations Milestone</h4>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Variables, memory sizes, 64-bit boundaries, loops, and function frames.
+                </p>
+              </div>
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+                <span className="text-xs font-mono text-slate-500">Pass Score: 70%</span>
+                <span className="text-xs font-mono font-bold text-emerald-600">Available</span>
+              </div>
+            </div>
+
+            {/* Exam 2: Lab 3 College Exam */}
+            <div className="p-6 rounded-3xl bg-white border-2 border-emerald-400 shadow-md space-y-4 relative">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-mono font-bold uppercase px-2.5 py-0.5 rounded bg-emerald-600 text-white">
+                  College Lab 3
+                </span>
+                <span className="text-xs font-mono text-slate-500">60 Min &bull; Graded</span>
+              </div>
+              <div>
+                <h4 className="text-base font-black text-slate-900">Lab 3: Static &amp; Dynamic Arrays</h4>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  20 original C++17 problems covering traversal, prefix sums, and edge cases.
+                </p>
+              </div>
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+                <span className="text-xs font-mono text-slate-500">20 Problems</span>
+                <span className="text-xs font-mono font-bold text-emerald-700">Lab Ready</span>
+              </div>
+            </div>
+
+            {/* Exam 3 */}
+            <div className="p-6 rounded-3xl bg-white border-2 border-slate-200 shadow-md space-y-4 opacity-75">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-mono font-bold uppercase px-2.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                  Comprehensive
+                </span>
+                <span className="text-xs font-mono text-slate-500">90 Min</span>
+              </div>
+              <div>
+                <h4 className="text-base font-black text-slate-900">Midterm: Linear Data Structures</h4>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Arrays, Linked Lists, Stacks, and Queues with full automated grading.
+                </p>
+              </div>
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+                <span className="text-xs font-mono text-slate-400">Prerequisite: Tier 1</span>
+                <span className="text-xs font-mono text-slate-500">Locked</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : !testSubmitted ? (
+        <div className="max-w-4xl mx-auto space-y-6 w-full">
           
-          {/* Question Stepper & Content (Col 8) */}
-          <div className="lg:col-span-8 space-y-6">
-            <div className="bg-white p-7 sm:p-9 rounded-3xl border-2 border-slate-200/90 shadow-md space-y-6">
+          {/* Question Stepper & Content */}
+          <div className="bg-white p-7 sm:p-9 rounded-3xl border-2 border-slate-200/90 shadow-md space-y-6">
               
               {/* Top Question Progress Ribbon */}
-              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 pb-4 gap-3">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-mono font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200">
-                    Question 0{currentQuestionIndex + 1} of 0{questions.length}
+                    Question {currentQuestionIndex + 1} of {questions.length}
                   </span>
                   <span className="text-xs font-mono text-slate-500 capitalize font-medium">
                     &bull; {currentQ.type} check
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1 max-w-full sm:max-w-md justify-start sm:justify-end">
                   {questions.map((_, idx) => (
                     <button
                       key={idx}
                       onClick={() => setCurrentQuestionIndex(idx)}
-                      className={`w-7 h-7 rounded-lg text-xs font-mono font-bold transition-all ${
+                      className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg text-[11px] font-mono font-bold transition-all cursor-pointer ${
                         currentQuestionIndex === idx
                           ? 'bg-emerald-600 text-white shadow-xs'
                           : userAnswers[questions[idx].id]
@@ -569,64 +891,6 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
 
             </div>
           </div>
-
-          {/* Right Column: Linked Note Quick Link & Rules (Col 4) */}
-          <div className="lg:col-span-4 space-y-6">
-            
-            {/* Associated Note Info */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
-              <div className="flex items-center gap-2">
-                <BookOpen className="w-4 h-4 text-emerald-600" />
-                <span className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-700">
-                  Linked Learning Note
-                </span>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                <span className="text-[10px] font-mono text-cyan-700 font-bold bg-cyan-50 px-2 py-0.5 rounded border border-cyan-200">
-                  NOTE {currentQ.recommendedNoteId}
-                </span>
-                <h4 className="text-sm font-bold text-slate-900">
-                  Variables and Data Types in C++
-                </h4>
-                <p className="text-xs text-slate-600 font-medium">
-                  {currentQ.recommendedNoteSection}
-                </p>
-
-                <button
-                  onClick={() => onNavigateToNote(currentQ.recommendedNoteId)}
-                  className="w-full mt-2 py-2 rounded-xl bg-white hover:bg-slate-100 text-xs font-bold text-slate-800 border border-slate-200 shadow-xs flex items-center justify-center gap-2 transition-all"
-                >
-                  <span>Review Note Section</span>
-                  <ArrowRight className="w-3 h-3 text-emerald-600" />
-                </button>
-              </div>
-            </div>
-
-            {/* Mode Guidance Card */}
-            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-3">
-              <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-500">
-                Evaluation Rules
-              </span>
-              <ul className="space-y-2.5 text-xs text-slate-700 font-medium">
-                <li className="flex items-start gap-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-1.5 flex-shrink-0"></span>
-                  <span><strong>Practice Mode:</strong> No timer pressure, hints available, immediate explanations.</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 mt-1.5 flex-shrink-0"></span>
-                  <span><strong>Test Mode:</strong> 5-minute timer, no hints, official diagnostic score.</span>
-                </li>
-                <li className="flex items-start gap-2">
-                  <span className="w-1.5 h-1.5 rounded-full bg-teal-500 mt-1.5 flex-shrink-0"></span>
-                  <span>All evaluation results feed directly into your <strong>DoubtTrace Diagnostic Engine</strong>.</span>
-                </li>
-              </ul>
-            </div>
-
-          </div>
-
-        </div>
       ) : (
         /* 4. Post-Test Evaluation Diagnostic Analysis Screen */
         <div className="bg-white p-8 sm:p-12 rounded-3xl border-2 border-slate-200/90 shadow-xl space-y-8 max-w-4xl mx-auto">
@@ -701,28 +965,41 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
             )}
           </div>
 
-          {/* Action CTAs: Retake or Go to Learning Path */}
+          {/* Action CTAs: Retake, Calibrated Dashboard, or Go to Learning Path */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-6 border-t border-slate-100">
             <button
               onClick={handleStartTest}
-              className="bg-white hover:bg-slate-50 border border-slate-200 shadow-xs px-5 py-3 rounded-2xl text-xs font-bold text-slate-700 flex items-center gap-2 transition-all w-full sm:w-auto justify-center"
+              className="bg-white hover:bg-slate-50 border border-slate-200 shadow-xs px-5 py-3 rounded-2xl text-xs font-bold text-slate-700 flex items-center gap-2 transition-all w-full sm:w-auto justify-center cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
               <span>Retake Evaluation</span>
             </button>
 
+            {onNavigateTab && (
+              <button
+                onClick={() => onNavigateTab('dashboard')}
+                className="w-full sm:w-auto px-7 py-3 rounded-2xl text-xs font-mono font-black uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-2 shadow-lg hover:shadow-emerald-500/25 transition-all cursor-pointer"
+              >
+                <Award className="w-4 h-4" />
+                <span>Go to Calibrated Dashboard</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
+
             <button
               onClick={() => onNavigateToNote('F01')}
-              className="neon-btn-primary px-7 py-3 rounded-2xl text-xs font-extrabold flex items-center gap-2 shadow-md transition-all w-full sm:w-auto justify-center"
+              className="neon-btn-primary px-7 py-3 rounded-2xl text-xs font-extrabold flex items-center gap-2 shadow-md transition-all w-full sm:w-auto justify-center cursor-pointer"
             >
               <BookOpen className="w-4 h-4" />
-              <span>Back to Learning Path (Notes)</span>
+              <span>Back to Notes</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
 
         </div>
       )}
+      </div>
+    )}
 
     </div>
   );

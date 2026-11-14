@@ -122,7 +122,7 @@ export const StudentJourney: React.FC = () => {
           </div>
 
           <h2 className="text-3xl sm:text-5xl font-extrabold text-slate-900 tracking-tight">
-            How a Student Masters DSA on <span className="text-emerald-600">AlgoPath</span>
+            How a Student Masters DSA on <span className="text-emerald-600">TraceON</span>
           </h2>
           <p className="text-base text-slate-600">
             The platform behaves like a personal teacher who understands the student, not a website that gives everyone the same static content.

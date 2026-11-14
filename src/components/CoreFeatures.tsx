@@ -88,7 +88,7 @@ export const CoreFeatures: React.FC = () => {
           </div>
 
           <h2 className="text-3xl sm:text-5xl font-extrabold text-slate-900 tracking-tight">
-            How AlgoPath Makes You a <span className="text-emerald-600">DSA Master</span>
+            How TraceON Makes You a <span className="text-emerald-600">DSA Master</span>
           </h2>
           <p className="text-base text-slate-600">
             Engineered from ground up to solve the core cognitive bottlenecks in understanding memory layout, pointer logic, and algorithm design.

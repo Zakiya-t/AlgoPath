@@ -19,8 +19,6 @@ interface ConceptMapsViewProps {
   onNavigateToNote: (noteId: string) => void;
   onStartEvaluation: (topicId: string) => void;
   onNavigateTab: (tab: NavigationTab) => void;
-  onToggleSidebar?: () => void;
-  isSidebarOpen?: boolean;
 }
 
 const CONCEPT_NODES: ConceptNode[] = [
@@ -383,9 +381,7 @@ const CONCEPT_NODES: ConceptNode[] = [
 export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
   onNavigateToNote,
   onStartEvaluation,
-  onNavigateTab,
-  onToggleSidebar,
-  isSidebarOpen
+  onNavigateTab
 }) => {
   const [selectedNodeId, setSelectedNodeId] = useState<string>('F06');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -423,53 +419,21 @@ export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
   return (
     <div className="flex-1 py-8 px-6 sm:px-10 max-w-7xl mx-auto w-full space-y-8 animate-in fade-in duration-300">
 
-      {/* Header: ONLY 3-bars hamburger and clean title */}
+      {/* Header: Clean title */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200/90">
-        <div className="flex items-center gap-3.5">
-          {/* THE 3 BARS (☰) BUTTON */}
-          {onToggleSidebar && (
-            <button
-              onClick={onToggleSidebar}
-              className={`p-2.5 sm:p-3 rounded-2xl border-2 shadow-sm flex items-center justify-center transition-all group cursor-pointer flex-shrink-0 ${
-                isSidebarOpen
-                  ? 'bg-emerald-50 border-emerald-400 text-emerald-950 ring-2 ring-emerald-400/20'
-                  : 'bg-white hover:bg-slate-50 border-slate-300 hover:border-emerald-500 text-slate-900'
-              }`}
-              title="Menu"
-              aria-label="Toggle navigation menu"
-            >
-              <svg
-                className={`w-5 h-5 transition-colors ${
-                  isSidebarOpen ? 'text-emerald-600' : 'text-slate-900 group-hover:text-emerald-600'
-                }`}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <line x1="3" y1="6" x2="21" y2="6" />
-                <line x1="3" y1="12" x2="21" y2="12" />
-                <line x1="3" y1="18" x2="21" y2="18" />
-              </svg>
-            </button>
-          )}
-
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
-                Concept Maps
-              </span>
-              <span className="text-slate-300">&bull;</span>
-              <span className="text-xs font-mono text-slate-500 font-bold">
-                Interactive Curriculum Graph
-              </span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black text-slate-950 tracking-tight mt-1">
-              Curriculum Dependency Tree &amp; Prerequisite Graph
-            </h1>
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
+              Concept Maps
+            </span>
+            <span className="text-slate-300">&bull;</span>
+            <span className="text-xs font-mono text-slate-500 font-bold">
+              Interactive Curriculum Graph
+            </span>
           </div>
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-950 tracking-tight mt-1">
+            Curriculum Dependency Tree &amp; Prerequisite Graph
+          </h1>
         </div>
 
         {/* Status Legend */}

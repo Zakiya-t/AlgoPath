@@ -26,7 +26,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
           <div>
             <span className="text-xl font-extrabold tracking-tight text-slate-900 flex items-center gap-1">
-              Algo<span className="text-emerald-600">Path</span>
+              Trace<span className="text-emerald-600">ON</span>
             </span>
             <div className="flex items-center gap-1.5 -mt-0.5">
               <span className="text-[10px] text-emerald-600 font-mono tracking-wider uppercase font-semibold">

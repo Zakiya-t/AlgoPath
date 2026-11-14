@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Navbar } from './components/Navbar';
+import { AppHeader } from './components/AppHeader';
 import { LandingHero } from './components/LandingHero';
 import { StudentJourney } from './components/StudentJourney';
 import { CoreFeatures } from './components/CoreFeatures';
@@ -65,6 +66,7 @@ class ErrorBoundary extends React.Component<
             </p>
             <button
               onClick={() => {
+                localStorage.removeItem('traceon_learner_dashboard_data');
                 localStorage.removeItem('algopath_learner_dashboard_data');
                 window.location.reload();
               }}
@@ -93,6 +95,7 @@ const AppContent: React.FC = () => {
   const [user, setUser] = useState<StudentProfile | null>(null);
   const [currentTab, setCurrentTab] = useState<NavigationTab>('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
+  const [isLevelModalOpen, setIsLevelModalOpen] = useState<boolean>(false);
   const [dashboardData, setDashboardData] = useState<StudentDashboardData | null>(null);
   const [evaluationTopic, setEvaluationTopic] = useState<string>('F01');
   const [activeNoteId, setActiveNoteId] = useState<string>('F01');
@@ -149,6 +152,16 @@ const AppContent: React.FC = () => {
     setCurrentTab('evaluation');
   };
 
+  const handleStartDiagnostic = (level: 'basic' | 'intermediate' | 'advanced') => {
+    const topicMap: Record<string, string> = {
+      basic: 'DIAG_BASIC',
+      intermediate: 'DIAG_INTERMEDIATE',
+      advanced: 'DIAG_ADVANCED'
+    };
+    setEvaluationTopic(topicMap[level] || 'DIAG_BASIC');
+    setCurrentTab('evaluation');
+  };
+
   const handleNavigateToNote = (noteId: string) => {
     setActiveNoteId(noteId);
     setCurrentTab('learning-path');
@@ -181,9 +194,28 @@ const AppContent: React.FC = () => {
     const data = dashboardData || createInitialStudentData(user.id, user.email, user.name);
 
     return (
-      <div className="min-h-screen flex bg-[#F8FAFC] text-slate-900 selection:bg-emerald-500 selection:text-white relative overflow-hidden">
+      <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900 selection:bg-emerald-500 selection:text-white relative overflow-hidden">
+        
+        {/* 1. High-End Persistent Top Header (Brand, Navigation, Streak & Starting Level) */}
+        <AppHeader
+          currentTab={currentTab}
+          onSelectTab={handleSelectTab}
+          user={user}
+          onSignOut={handleSignOut}
+          onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
+          isSidebarOpen={isSidebarOpen}
+          streakDays={data.streakDays}
+          levelBadge={data.levelBadge}
+          diagnosticCompleted={data.diagnosticCompleted}
+          onOpenLevelModal={() => {
+            if (currentTab !== 'dashboard') {
+              setCurrentTab('dashboard');
+            }
+            setIsLevelModalOpen(true);
+          }}
+        />
 
-        {/* 1. SLIDE-OUT NAVIGATION DRAWER (ACCESSIBLE VIA 3 BARS ON EVERY PAGE) */}
+        {/* 2. SLIDE-OUT NAVIGATION DRAWER (ACCESSIBLE VIA 3 BARS ON EVERY PAGE) */}
         {isSidebarOpen && (
           <>
             {/* Backdrop blur */}
@@ -195,7 +227,10 @@ const AppContent: React.FC = () => {
             <div className="fixed top-0 left-0 h-screen z-50 shadow-2xl transition-transform duration-300 ease-out transform translate-x-0">
               <Sidebar
                 currentTab={currentTab}
-                onSelectTab={handleSelectTab}
+                onSelectTab={(tab) => {
+                  handleSelectTab(tab);
+                  setIsSidebarOpen(false);
+                }}
                 userName={user.name}
                 userEmail={user.email}
                 onSignOut={handleSignOut}
@@ -205,14 +240,15 @@ const AppContent: React.FC = () => {
           </>
         )}
 
-        {/* 2. Main Content Workspace (Full Width Whole Page Window on Every Page) */}
-        <main className="flex-1 flex flex-col min-w-0 w-full overflow-y-auto max-h-screen relative z-10">
+        {/* 3. Main Content Workspace (Full Width Whole Page Window on Every Page) */}
+        <main className="flex-1 flex flex-col min-w-0 w-full overflow-y-auto max-h-[calc(100vh-4rem)] relative z-10">
           {currentTab === 'dashboard' && (
             <DashboardView
               data={data}
               onNavigateTab={handleSelectTab}
-              onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
-              isSidebarOpen={isSidebarOpen}
+              onStartDiagnostic={handleStartDiagnostic}
+              isOpenChooseLevel={isLevelModalOpen}
+              onCloseChooseLevel={() => setIsLevelModalOpen(false)}
             />
           )}
 
@@ -221,8 +257,6 @@ const AppContent: React.FC = () => {
               initialNoteId={activeNoteId}
               onStartEvaluation={handleStartEvaluation}
               onNavigateTab={handleSelectTab}
-              onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
-              isSidebarOpen={isSidebarOpen}
             />
           )}
 
@@ -230,9 +264,8 @@ const AppContent: React.FC = () => {
             <EvaluationView
               initialTopicId={evaluationTopic}
               onNavigateToNote={handleNavigateToNote}
+              onNavigateTab={handleSelectTab}
               onRecordAssessment={handleRecordAssessment}
-              onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
-              isSidebarOpen={isSidebarOpen}
             />
           )}
 
@@ -240,8 +273,6 @@ const AppContent: React.FC = () => {
             <MySpaceView
               onNavigateToNote={handleNavigateToNote}
               onStartEvaluation={handleStartEvaluation}
-              onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
-              isSidebarOpen={isSidebarOpen}
             />
           )}
 
@@ -250,8 +281,6 @@ const AppContent: React.FC = () => {
               onNavigateToNote={handleNavigateToNote}
               onStartEvaluation={handleStartEvaluation}
               onNavigateTab={handleSelectTab}
-              onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
-              isSidebarOpen={isSidebarOpen}
             />
           )}
 
@@ -260,8 +289,6 @@ const AppContent: React.FC = () => {
               onNavigateToNote={handleNavigateToNote}
               onNavigateTab={handleSelectTab}
               onRecordCodingRun={handleRecordCodingLab}
-              onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
-              isSidebarOpen={isSidebarOpen}
             />
           )}
 
@@ -274,8 +301,6 @@ const AppContent: React.FC = () => {
               <BlankPagePlaceholder
                 tab={currentTab}
                 onGoToDashboard={() => handleSelectTab('dashboard')}
-                onToggleSidebar={() => setIsSidebarOpen((prev) => !prev)}
-                isSidebarOpen={isSidebarOpen}
               />
             )}
         </main>

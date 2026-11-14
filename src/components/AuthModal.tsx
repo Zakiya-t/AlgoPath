@@ -111,7 +111,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
 
           <h2 className="text-2xl font-extrabold text-slate-900">
-            {isSignUp ? 'Get Started for Free' : 'Log In to AlgoPath'}
+            {isSignUp ? 'Get Started for Free' : 'Log In to TraceON'}
           </h2>
           <p className="text-xs text-slate-600 font-medium">
             {isSignUp
@@ -227,7 +227,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="dev@algopath.io"
+                placeholder="dev@traceon.io"
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-emerald-500 transition-colors"
               />
               <Mail className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5" />
@@ -271,7 +271,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
             ) : (
               <>
-                <span>{isSignUp ? 'Get Started for Free' : 'Log In to AlgoPath'}</span>
+                <span>{isSignUp ? 'Get Started for Free' : 'Log In to TraceON'}</span>
                 <ArrowRight className="w-4 h-4" />
               </>
             )}

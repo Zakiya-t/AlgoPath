@@ -113,7 +113,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <div>
               <span className="text-lg font-extrabold tracking-tight text-slate-900 flex items-center gap-1">
-                Algo<span className="text-emerald-600">Path</span>
+                Trace<span className="text-emerald-600">ON</span>
               </span>
               <span className="text-[10px] text-emerald-600 font-mono tracking-wider uppercase block -mt-0.5 font-bold">
                 C++ DSA Engine

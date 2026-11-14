@@ -16,7 +16,7 @@ export const Footer: React.FC = () => {
                 </div>
               </div>
               <span className="text-lg font-bold text-slate-900 tracking-tight">
-                Algo<span className="text-emerald-600">Path</span>
+                Trace<span className="text-emerald-600">ON</span>
               </span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
@@ -76,7 +76,7 @@ export const Footer: React.FC = () => {
 
         {/* Bottom Rights */}
         <div className="pt-6 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-4">
-          <span>&copy; 2026 AlgoPath. Designed for deep C++ Data Structure Mastery.</span>
+          <span>&copy; 2026 TraceON. Designed for deep C++ Data Structure Mastery.</span>
           <div className="flex items-center gap-6">
             <a href="#" className="hover:text-slate-800">Privacy Policy</a>
             <a href="#" className="hover:text-slate-800">Terms of Service</a>

@@ -1,7 +1,8 @@
 import { StudentDashboardData, ModuleMetric, AssessmentRecord, SkillRadarData, ActivityHistoryItem, ActivityDay } from '../types';
 import { supabase, isSupabaseConfigured } from './supabase';
+import { DiagnosticResult } from './diagnosticScorer';
 
-const DASHBOARD_STORAGE_KEY = 'algopath_learner_dashboard_data';
+const DASHBOARD_STORAGE_KEY = 'traceon_learner_dashboard_data';
 
 // Standard 5 Linear DSA Modules Structure — starts at 0 for real tracking
 export const DEFAULT_MODULE_METRICS: ModuleMetric[] = [
@@ -77,6 +78,50 @@ export const calculateAggregateMastery = (modules: ModuleMetric[]) => {
   return { theoryScore, codingScore, overall };
 };
 
+// Calculates genuine consecutive-day streaks from real activity timestamps
+export const calculateRealStreak = (
+  currentStreak: number,
+  bestStreak: number,
+  lastActiveDateStr: string | null | undefined
+): { streakDays: number; bestStreak: number; lastActiveDate: string } => {
+  const todayStr = new Date().toISOString().split('T')[0];
+  if (!lastActiveDateStr) {
+    return {
+      streakDays: 1,
+      bestStreak: Math.max(1, bestStreak),
+      lastActiveDate: todayStr
+    };
+  }
+
+  const today = new Date(todayStr);
+  const lastActive = new Date(lastActiveDateStr);
+  const diffDays = Math.round((today.getTime() - lastActive.getTime()) / (1000 * 60 * 60 * 24));
+
+  if (diffDays === 0) {
+    // Already active today, streak remains same
+    return {
+      streakDays: Math.max(1, currentStreak),
+      bestStreak: Math.max(bestStreak, currentStreak),
+      lastActiveDate: todayStr
+    };
+  } else if (diffDays === 1) {
+    // Active yesterday! Streak increments
+    const newStreak = currentStreak + 1;
+    return {
+      streakDays: newStreak,
+      bestStreak: Math.max(newStreak, bestStreak),
+      lastActiveDate: todayStr
+    };
+  } else {
+    // Missed a day -> reset to 1
+    return {
+      streakDays: 1,
+      bestStreak: Math.max(1, bestStreak),
+      lastActiveDate: todayStr
+    };
+  }
+};
+
 // Generates real date-based activity calendar (past 20 weeks up to today)
 const generateInitialActivityHistory = (): ActivityHistoryItem[] => {
   const history: ActivityHistoryItem[] = [];
@@ -129,10 +174,14 @@ export const createInitialStudentData = (studentId: string, email: string, name:
     studentId,
     email,
     name: name || email.split('@')[0],
-    levelBadge: 'Tier 1: Linear Foundations',
-    streakDays: 1,
-    bestStreak: 1,
-    activeDays: 1,
+    levelBadge: 'Uncalibrated (Select Tier)',
+    streakDays: 0,
+    bestStreak: 0,
+    activeDays: 0,
+    lastActiveDate: null,
+    selfAssessedTier: null,
+    diagnosticCompleted: false,
+    diagnosticScore: null,
 
     // Gamified Metrics
     dsaEloRating: 800, // Starts at 800 per specification
@@ -352,8 +401,34 @@ export const recordCompletedAssessment = (
     Math.min(100, Math.max(60, scorePct * 0.95 + (eloDelta > 0 ? 5 : 0)))
   );
 
+  // 8. Real Streak Calculation (No fake counts; real consecutive active days)
+  const streakInfo = calculateRealStreak(
+    prev.streakDays,
+    prev.bestStreak,
+    prev.lastActiveDate
+  );
+
+  const isDiagnostic =
+    record.topicId === 'DIAG_BASIC' ||
+    record.topicId === 'diagnostic' ||
+    record.title.toLowerCase().includes('diagnostic') ||
+    record.title.toLowerCase().includes('foundation check');
+
+  const diagnosticCompleted = prev.diagnosticCompleted || isDiagnostic;
+  const verifiedBadge =
+    diagnosticCompleted && isDiagnostic
+      ? (scorePct >= 75
+          ? `Tier 1: Foundations Verified (${scorePct}%)`
+          : `Foundations Guided Path (${scorePct}%)`)
+      : prev.levelBadge;
+
   const updatedData: StudentDashboardData = {
     ...prev,
+    streakDays: streakInfo.streakDays,
+    bestStreak: streakInfo.bestStreak,
+    lastActiveDate: streakInfo.lastActiveDate,
+    diagnosticCompleted,
+    levelBadge: verifiedBadge,
     dsaEloRating: newElo,
     level: newLevel,
     xp: newXp,
@@ -514,6 +589,10 @@ export const sanitizeStudentData = (raw: any, userEmail: string, userName: strin
     streakDays: typeof raw.streakDays === 'number' ? raw.streakDays : baseline.streakDays,
     bestStreak: typeof raw.bestStreak === 'number' ? raw.bestStreak : (raw.streakDays || baseline.bestStreak),
     activeDays: typeof raw.activeDays === 'number' ? raw.activeDays : baseline.activeDays,
+    lastActiveDate: raw.lastActiveDate || baseline.lastActiveDate,
+    selfAssessedTier: raw.selfAssessedTier || baseline.selfAssessedTier,
+    diagnosticCompleted: Boolean(raw.diagnosticCompleted),
+    diagnosticScore: typeof raw.diagnosticScore === 'number' ? raw.diagnosticScore : null,
 
     dsaEloRating: typeof raw.dsaEloRating === 'number' ? raw.dsaEloRating : 800,
     level: typeof raw.level === 'number' ? raw.level : 1,
@@ -609,7 +688,7 @@ export const fetchStudentDashboardData = async (userEmail: string, userName: str
   }
 
   // 2. Local Storage Persistence with Schema Sanitization
-  const cached = localStorage.getItem(DASHBOARD_STORAGE_KEY);
+  const cached = localStorage.getItem(DASHBOARD_STORAGE_KEY) || localStorage.getItem('algopath_learner_dashboard_data');
   if (cached) {
     try {
       const parsed = JSON.parse(cached);
@@ -627,5 +706,82 @@ export const fetchStudentDashboardData = async (userEmail: string, userName: str
   const freshData = createInitialStudentData(`usr_${Date.now()}`, userEmail, userName);
   saveStudentDashboardData(freshData);
   return freshData;
+};
+
+// Applies verified diagnostic results: sets 1st earned streak, unlocks verified tier, updates radar & recommendation
+export const applyDiagnosticResults = (
+  prev: StudentDashboardData,
+  diag: DiagnosticResult
+): StudentDashboardData => {
+  // 1. Calculate Real Streak (Starts at 1 Day earned on test completion!)
+  const streakInfo = calculateRealStreak(prev.streakDays, prev.bestStreak, prev.lastActiveDate);
+
+  // 2. Verified Tier Badge
+  const verifiedBadge =
+    diag.level === 'ready_for_intermediate'
+      ? `Tier 2 Ready (Score: ${diag.overallScorePct}%)`
+      : diag.level === 'basic'
+      ? `Tier 1: Foundations Verified (${diag.overallScorePct}%)`
+      : `Foundations Guided Track (${diag.overallScorePct}%)`;
+
+  // 3. Update Skill Radar with real percentages
+  const newRadar: SkillRadarData = {
+    foundations: Math.max(prev.radarSkills.foundations, diag.skills.knowledge),
+    arrays: Math.max(prev.radarSkills.arrays, diag.skills.implementation),
+    linkedLists: Math.max(prev.radarSkills.linkedLists, Math.round((diag.skills.tracing + diag.skills.debugging) / 2)),
+    stacks: Math.max(prev.radarSkills.stacks, diag.skills.reasoning),
+    queues: Math.max(prev.radarSkills.queues, diag.skills.tracing)
+  };
+
+  // 4. Strong and Weak Concepts
+  const newStrong = Object.entries(diag.concepts)
+    .filter(([_, v]) => v.label === 'strong')
+    .map(([k, v]) => ({
+      concept: k.replace(/_/g, ' '),
+      category: 'theory' as const,
+      status: 'mastered' as const,
+      masteryPercentage: v.mastery,
+      diagnosticEvidence: `Verified in Initial Diagnostic (${v.mastery}%)`
+    }));
+
+  const newWeak = Object.entries(diag.concepts)
+    .filter(([_, v]) => v.label === 'weak')
+    .map(([k, v]) => ({
+      concept: k.replace(/_/g, ' '),
+      category: 'theory' as const,
+      status: 'weak' as const,
+      masteryPercentage: v.mastery,
+      diagnosticEvidence: `Identified gap in Initial Diagnostic (${v.mastery}%)`
+    }));
+
+  // 5. Update Elo: Base 800 + calibrated delta
+  const eloDelta = Math.round((diag.overallScorePct - 50) * 4);
+  const newElo = Math.max(800, prev.dsaEloRating + eloDelta);
+
+  const updated: StudentDashboardData = {
+    ...prev,
+    streakDays: streakInfo.streakDays,
+    bestStreak: streakInfo.bestStreak,
+    lastActiveDate: streakInfo.lastActiveDate,
+    diagnosticCompleted: true,
+    diagnosticScore: diag.overallScorePct,
+    levelBadge: verifiedBadge,
+    dsaEloRating: newElo,
+    radarSkills: newRadar,
+    strongConcepts: [...newStrong, ...prev.strongConcepts].slice(0, 8),
+    weakConcepts: [...newWeak, ...prev.weakConcepts].slice(0, 8),
+    recommendation: {
+      topic: diag.recommendations[0] || 'Variables, Memory & Data Types',
+      module: 'Linear Foundations Track',
+      dimension: 'theory' as const,
+      whyRecommended: 'Calibrated from your Initial Diagnostic Assessment performance.',
+      weaknessAddressed: diag.misconceptions[0]?.misconception || 'Foundational algorithmic boundaries.',
+      concreteEvidence: `Initial Diagnostic score: ${diag.overallScorePct}%.`,
+      estimatedMinutes: 20
+    }
+  };
+
+  saveStudentDashboardData(updated);
+  return updated;
 };
 

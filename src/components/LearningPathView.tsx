@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { LEARNING_NOTES } from '../data/learningNotes';
 import { LearningNote } from '../types';
 import {
-  BookOpen,
   CheckCircle2,
   Sparkles,
   ArrowRight,
@@ -20,15 +19,11 @@ interface LearningPathViewProps {
   initialNoteId?: string;
   onStartEvaluation: (topicId: string) => void;
   onNavigateTab?: (tab: any) => void;
-  onToggleSidebar?: () => void;
-  isSidebarOpen?: boolean;
 }
 
 export const LearningPathView: React.FC<LearningPathViewProps> = ({
   initialNoteId = 'F01',
-  onStartEvaluation,
-  onToggleSidebar,
-  isSidebarOpen
+  onStartEvaluation
 }) => {
   // Navigation Mode: 'catalog' (all modules overview) or 'reader' (inside a single full note)
   const [viewMode, setViewMode] = useState<'catalog' | 'reader'>('catalog');
@@ -75,80 +70,36 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
     <div className="flex-1 flex flex-col min-w-0 bg-[#F8FAFC] text-slate-900 font-sans">
       
       {/* =====================================================================
-          1. PERSISTENT TOP HEADER & NAVIGATION
+          1. VIEW A: CURRICULUM CATALOG & MODULE HUB (When viewMode === 'catalog')
           ===================================================================== */}
-      <header className="sticky top-0 z-30 px-6 sm:px-10 py-4 border-b border-slate-200/90 bg-white/95 backdrop-blur-md flex flex-wrap items-center justify-between gap-4 shadow-xs">
-        <div className="flex items-center gap-3">
-          {/* THE 3 BARS (☰) BUTTON */}
-          {onToggleSidebar && (
-            <button
-              onClick={onToggleSidebar}
-              className={`p-2.5 rounded-xl border-2 shadow-sm flex items-center justify-center transition-all group cursor-pointer flex-shrink-0 ${
-                isSidebarOpen
-                  ? 'bg-emerald-50 border-emerald-400 text-emerald-950 ring-2 ring-emerald-400/20'
-                  : 'bg-white hover:bg-slate-50 border-slate-300 hover:border-emerald-500 text-slate-900'
-              }`}
-              title="Menu (3 bars)"
-              aria-label="Toggle navigation menu"
-            >
-              <svg
-                className={`w-5 h-5 transition-colors ${isSidebarOpen ? 'text-emerald-600' : 'text-slate-900 group-hover:text-emerald-600'}`}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <line x1="3" y1="6" x2="21" y2="6" />
-                <line x1="3" y1="12" x2="21" y2="12" />
-                <line x1="3" y1="18" x2="21" y2="18" />
-              </svg>
-            </button>
-          )}
-
-          {viewMode === 'reader' ? (
-            <button
-              onClick={() => setViewMode('catalog')}
-              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-800 hover:text-emerald-800 border-2 border-slate-300 hover:border-emerald-400 font-black text-xs flex items-center gap-2 transition-all shadow-xs"
-            >
-              <ArrowLeft className="w-4 h-4 text-emerald-600" />
-              <span>Back to All Modules</span>
-            </button>
-          ) : (
-            <div className="w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs bg-emerald-50 text-emerald-800 border-2 border-emerald-300 shadow-xs">
-              <BookOpen className="w-4 h-4 text-emerald-600" />
+      {viewMode === 'catalog' && (
+        <div className="flex-1 py-8 px-6 sm:px-10 max-w-7xl mx-auto w-full space-y-8 animate-in fade-in duration-200">
+          
+          {/* In-page Header: Title & Category Filter Tabs */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-mono font-bold uppercase tracking-widest text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
+                  DSA Knowledge Space
+                </span>
+                <span className="text-slate-300">&bull;</span>
+                <span className="text-xs font-mono text-slate-500 font-semibold">
+                  Curriculum Modules &amp; C++ Notes
+                </span>
+              </div>
+              <h1 className="text-2xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">
+                Curriculum Modules &amp; Complete C++ Notes
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-600 font-medium">
+                Structured notes with real-world analogies, verified syntax, memory diagrams, and diagnostic checks.
+              </p>
             </div>
-          )}
 
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                DSA Knowledge Space
-              </span>
-              <span className="text-slate-300">&bull;</span>
-              <span className="text-[11px] font-mono text-slate-600 font-bold">
-                {viewMode === 'catalog'
-                  ? 'All Foundation Notes & Core Modules'
-                  : `Currently Reading: Note ${activeNote.id}`}
-              </span>
-            </div>
-            <h1 className="text-lg sm:text-xl font-black tracking-tight text-slate-950 mt-0.5">
-              {viewMode === 'catalog'
-                ? 'Curriculum Modules & Complete C++ Notes'
-                : activeNote.title}
-            </h1>
-          </div>
-        </div>
-
-        {/* View Controls & Action CTAs */}
-        <div className="flex items-center gap-3">
-          {viewMode === 'catalog' ? (
-            /* Category Filter Tabs */
-            <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold shadow-xs">
+            {/* Category Filter Tabs */}
+            <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold shadow-xs self-start md:self-auto flex-shrink-0">
               <button
                 onClick={() => setActiveCategory('all')}
-                className={`px-3 py-1.5 rounded-lg transition-all ${
+                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                   activeCategory === 'all'
                     ? 'bg-white text-emerald-800 shadow-xs font-black'
                     : 'text-slate-600 hover:text-slate-950'
@@ -158,7 +109,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
               </button>
               <button
                 onClick={() => setActiveCategory('fundamental')}
-                className={`px-3 py-1.5 rounded-lg transition-all ${
+                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                   activeCategory === 'fundamental'
                     ? 'bg-white text-emerald-800 shadow-xs font-black'
                     : 'text-slate-600 hover:text-slate-950'
@@ -168,7 +119,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
               </button>
               <button
                 onClick={() => setActiveCategory('core_dsa')}
-                className={`px-3 py-1.5 rounded-lg transition-all ${
+                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                   activeCategory === 'core_dsa'
                     ? 'bg-white text-cyan-800 shadow-xs font-black'
                     : 'text-slate-600 hover:text-slate-950'
@@ -177,60 +128,8 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                 Core DSA (Arrays)
               </button>
             </div>
-          ) : (
-            /* Inside Note Header Controls */
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => toggleBookmark(activeNote.id)}
-                className={`p-2.5 rounded-xl border-2 text-xs flex items-center gap-1.5 font-bold transition-all ${
-                  bookmarkedNotes[activeNote.id]
-                    ? 'bg-amber-50 border-amber-300 text-amber-900 shadow-xs'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
-                title="Save note"
-              >
-                <Bookmark
-                  className={`w-4 h-4 ${
-                    bookmarkedNotes[activeNote.id] ? 'fill-current text-amber-500' : 'text-slate-400'
-                  }`}
-                />
-                <span className="hidden sm:inline">
-                  {bookmarkedNotes[activeNote.id] ? 'Saved' : 'Bookmark'}
-                </span>
-              </button>
+          </div>
 
-              <button
-                onClick={() => toggleComplete(activeNote.id)}
-                className={`px-3.5 py-2.5 rounded-xl border-2 text-xs font-bold flex items-center gap-1.5 transition-all ${
-                  completedNotes[activeNote.id]
-                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span className="hidden sm:inline">
-                  {completedNotes[activeNote.id] ? 'Mastered ✓' : 'Mark Done'}
-                </span>
-              </button>
-
-              <button
-                onClick={() => onStartEvaluation(activeNote.id)}
-                className="neon-btn-primary px-4 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-md hover:scale-105 transition-all"
-              >
-                <span>Take Test</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-        </div>
-      </header>
-
-      {/* =====================================================================
-          2. VIEW A: CURRICULUM CATALOG & MODULE HUB (When viewMode === 'catalog')
-          ===================================================================== */}
-      {viewMode === 'catalog' && (
-        <main className="flex-1 py-10 px-6 sm:px-12 max-w-7xl mx-auto w-full space-y-10 animate-in fade-in duration-200">
-          
           {/* Welcome Banner */}
           <div className="bg-gradient-to-r from-emerald-50 via-teal-50/60 to-white p-8 rounded-3xl border-2 border-emerald-300 shadow-sm space-y-3">
             <div className="flex items-center gap-2">
@@ -333,14 +232,68 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
             })}
           </div>
 
-        </main>
+        </div>
       )}
 
       {/* =====================================================================
-          3. VIEW B: INSIDE THAT NOTE FULL (When viewMode === 'reader')
+          2. VIEW B: INSIDE THAT NOTE FULL (When viewMode === 'reader')
           ===================================================================== */}
       {viewMode === 'reader' && (
-        <main className="flex-1 overflow-y-auto px-4 sm:px-10 py-8 space-y-10 max-w-5xl mx-auto font-sans text-slate-800 animate-in fade-in duration-200">
+        <div className="flex-1 py-8 px-4 sm:px-10 max-w-5xl mx-auto w-full space-y-8 font-sans text-slate-800 animate-in fade-in duration-200">
+          
+          {/* Top In-page Action Strip */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
+            <button
+              onClick={() => setViewMode('catalog')}
+              className="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 hover:border-emerald-400 font-bold text-xs flex items-center gap-2 transition-all shadow-xs cursor-pointer self-start"
+            >
+              <ArrowLeft className="w-4 h-4 text-emerald-600" />
+              <span>Back to All Modules</span>
+            </button>
+
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              <button
+                onClick={() => toggleBookmark(activeNote.id)}
+                className={`p-2.5 rounded-xl border text-xs flex items-center gap-1.5 font-bold transition-all cursor-pointer ${
+                  bookmarkedNotes[activeNote.id]
+                    ? 'bg-amber-50 border-amber-300 text-amber-900 shadow-xs'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+                title="Save note"
+              >
+                <Bookmark
+                  className={`w-4 h-4 ${
+                    bookmarkedNotes[activeNote.id] ? 'fill-current text-amber-500' : 'text-slate-400'
+                  }`}
+                />
+                <span className="hidden sm:inline">
+                  {bookmarkedNotes[activeNote.id] ? 'Saved' : 'Bookmark'}
+                </span>
+              </button>
+
+              <button
+                onClick={() => toggleComplete(activeNote.id)}
+                className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  completedNotes[activeNote.id]
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span className="hidden sm:inline">
+                  {completedNotes[activeNote.id] ? 'Mastered ✓' : 'Mark Done'}
+                </span>
+              </button>
+
+              <button
+                onClick={() => onStartEvaluation(activeNote.id)}
+                className="neon-btn-primary px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-md hover:scale-105 transition-all cursor-pointer"
+              >
+                <span>Take Test</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
           
           {/* Quick Switcher Ribbon: "Which FR do you want next?" */}
           <div className="p-4 rounded-2xl bg-white border-2 border-slate-200/90 shadow-sm space-y-2.5">
@@ -967,7 +920,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
             </div>
           </div>
 
-        </main>
+        </div>
       )}
 
     </div>

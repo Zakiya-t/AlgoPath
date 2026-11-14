@@ -92,7 +92,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
                   <Brain className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">How AlgoPath Works</h3>
+                  <h3 className="text-sm font-bold text-slate-900">How TraceON Works</h3>
                   <span className="text-[10px] text-emerald-600 font-mono font-semibold">DoubtTrace Architecture</span>
                 </div>
               </div>
@@ -112,11 +112,11 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
               </p>
             </div>
 
-            {/* Comparison 2: AlgoPath Adaptive Model */}
+            {/* Comparison 2: TraceON Adaptive Model */}
             <div className="p-4 rounded-2xl border border-emerald-300 bg-emerald-50/70 space-y-2">
               <div className="flex items-center gap-2 text-xs font-bold text-emerald-800">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>AlgoPath + DoubtTrace (The Personal Mentor)</span>
+                <span>TraceON + DoubtTrace (The Personal Mentor)</span>
               </div>
               <p className="text-xs text-slate-700 leading-relaxed">
                 First probes your understanding of C++ memory &amp; pointers. Identifies <span className="text-emerald-700 font-bold">what you know, partially understand, and lack</span>. Selects concepts and exercises tailored to your exact weaknesses.
