@@ -1,27 +1,40 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Play,
-  Pause,
-  SkipBack,
-  SkipForward,
-  ChevronLeft,
-  ChevronRight,
-  Terminal,
   Cpu,
-  Layers,
-  Sparkles,
-  ArrowRight,
   FileCode2,
   CheckCircle2,
+  AlertCircle,
   Zap,
-  ShieldAlert,
-  Loader2
+  Loader2,
+  BookOpen,
+  Briefcase,
+  HelpCircle,
+  Search,
+  Check,
+  ChevronDown,
+  X,
+  Plus,
+  Code2,
+  Terminal,
+  CheckSquare,
+  Eye
 } from 'lucide-react';
 import { NavigationTab } from '../types';
+import {
+  PLACEMENT_QUESTION_BANK,
+  PlacementProblem,
+  ProblemTopic,
+  DifficultyLevel,
+  getProblemById
+} from '../data/placementQuestionBank';
+import { PythonTutorVisualizer } from './PythonTutorVisualizer';
+import { traceCppCode, TraceStep } from '../services/cppTracerEngine';
 
 interface CodingLabViewProps {
   onNavigateToNote?: (noteId: string) => void;
   onNavigateTab?: (tab: NavigationTab) => void;
+  onOpenVisualizer?: (code: string, input: string) => void;
   onRecordCodingRun?: (details: {
     programId: string;
     title: string;
@@ -31,10 +44,11 @@ interface CodingLabViewProps {
     spaceComplexity: string;
     isOptimal: boolean;
   }) => void;
+  initialProblemId?: string;
 }
 
 // =========================================================================
-// TYPES FOR DYNAMIC C++ EXECUTION TRACER & VISUALIZER
+// TYPES FOR DYNAMIC C++ EXECUTION TRACER & DIAGNOSTICS
 // =========================================================================
 export interface StackVariable {
   name: string;
@@ -42,11 +56,6 @@ export interface StackVariable {
   value: any;
   memoryAddress?: string;
   isArray?: boolean;
-}
-
-export interface StackFrame {
-  frameName: string;
-  variables: StackVariable[];
 }
 
 export interface HeapNode {
@@ -64,44 +73,6 @@ export interface CompilerDiagnostic {
   message: string;
   compilerDump: string;
   doubtTraceTip: string;
-}
-
-export interface TraceStep {
-  stepNumber: number;
-  totalSteps: number;
-  executedLine: number;
-  nextLine: number;
-  stdout: string;
-  stackFrames: StackFrame[];
-  explanation: string;
-  structureType: 'array' | 'linked_list' | 'stack' | 'queue' | 'basic';
-  // Array state
-  arrayState?: {
-    name: string;
-    elements: any[];
-    activeIndices: number[];
-    pointerLabels: Record<string, number>;
-    status: 'normal' | 'compare' | 'match' | 'shift' | 'done';
-  };
-  // Linked list state
-  linkedListState?: {
-    nodes: HeapNode[];
-    headPointer: string | null;
-    currPointer: string | null;
-  };
-  // Stack state
-  stackState?: {
-    elements: any[];
-    topIndex: number;
-    action?: 'push' | 'pop' | 'idle';
-  };
-  // Queue state
-  queueState?: {
-    elements: any[];
-    frontIndex: number;
-    rearIndex: number;
-    action?: 'enqueue' | 'dequeue' | 'idle';
-  };
 }
 
 // =========================================================================
@@ -359,7 +330,7 @@ export function validateCppCode(code: string): CompilerDiagnostic | null {
       line: 1,
       errorType: 'Linker Error',
       message: "undefined reference to 'main'",
-      compilerDump: `$ clang++ -std=c++20 -O2 main.cpp -o main\n/usr/bin/ld: /lib/x86_64-linux-gnu/crt1.o: in function '_start':\n(.text+0x20): undefined reference to 'main'\nclang-16: error: linker command failed with exit code 1 (use -v to see invocation)`,
+      compilerDump: `$ g++ -std=c++17 -O2 solution.cpp -o solution.exe\nC:/msys64/mingw64/lib/gcc/x86_64-w64-mingw32/16.1.0/../../../../x86_64-w64-mingw32/bin/ld.exe: undefined reference to 'main'\ncollect2.exe: error: ld returned 1 exit status`,
       doubtTraceTip: "Every C++ program requires an 'int main()' entry point function where execution begins."
     };
   }
@@ -373,7 +344,7 @@ export function validateCppCode(code: string): CompilerDiagnostic | null {
       line: coutLine > 0 ? coutLine : 1,
       errorType: 'Compilation Error',
       message: "'cout' was not declared in this scope; did you forget to '#include <iostream>'?",
-      compilerDump: `$ clang++ -std=c++20 -O2 main.cpp -o main\nmain.cpp:${coutLine}:5: error: use of undeclared identifier 'cout'\n    ${errorSnippet}\n    ^~~~\nmain.cpp:${coutLine}:5: note: did you forget to '#include <iostream>' or 'using namespace std;'?\n1 error generated.`,
+      compilerDump: `$ g++ -std=c++17 -O2 solution.cpp -o solution.exe\nsolution.cpp:${coutLine}:5: error: 'cout' was not declared in this scope\n    ${errorSnippet}\n    ^~~~\nsolution.cpp:${coutLine}:5: note: 'std::cout' is defined in header '<iostream>'; this is probably what you were meant to use\ncompilation terminated due to -Wfatal-errors.`,
       doubtTraceTip: "Add '#include <iostream>' and 'using namespace std;' at the top of your file to use standard input/output streams."
     };
   }
@@ -390,7 +361,7 @@ export function validateCppCode(code: string): CompilerDiagnostic | null {
         line: derefLine > 0 ? derefLine : 1,
         errorType: 'Runtime Error (DoubtTrace)',
         message: `Segmentation Fault (SIGSEGV): Wild Pointer Dereference on uninitialized pointer '${ptrName}'`,
-        compilerDump: `$ clang++ -std=c++20 -O2 -fsanitize=address main.cpp -o main && ./main\n=================================================================\n==34208==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000\n    #0 0x55d7f1b in main main.cpp:${derefLine}\nAddress boundary error: writing into uninitialized memory location.\n=================================================================`,
+        compilerDump: `$ g++ -std=c++17 -O2 solution.cpp -o solution.exe && ./solution.exe\nProcess terminated with status 3221225477 (Access Violation 0xC0000005)\nMemory address out-of-bounds: uninitialized pointer '${ptrName}' dereferenced on line ${derefLine}.`,
         doubtTraceTip: `DoubtTrace Finding: Wild Pointer Dereference detected! Pointer '${ptrName}' was declared without initialization. In C++, pointers do not point to valid memory by default. Writing to '*p = ...' corrupts memory and crashes with SIGSEGV. Fix: Initialize with 'nullptr' or assign to valid memory: '${ptrName} = &val;' before dereferencing.`
       };
     }
@@ -405,7 +376,7 @@ export function validateCppCode(code: string): CompilerDiagnostic | null {
       line: lines.length,
       errorType: 'Syntax Error',
       message: `expected '}' at end of input (opened ${openBraces}, closed ${closeBraces})`,
-      compilerDump: `$ clang++ -std=c++20 -O2 main.cpp -o main\nmain.cpp:${lines.length}:1: error: expected '}' at end of input\n    ${lines[lines.length - 1] || ''}\n^\n1 error generated.`,
+      compilerDump: `$ g++ -std=c++17 -O2 solution.cpp -o solution.exe\nsolution.cpp:${lines.length}:1: error: expected '}' at end of input\n    ${lines[lines.length - 1] || ''}\n^\ncompilation terminated.`,
       doubtTraceTip: "Mismatched curly braces. Make sure every opening '{' has a corresponding closing '}'."
     };
   }
@@ -431,7 +402,7 @@ export function validateCppCode(code: string): CompilerDiagnostic | null {
         line: lineNum,
         errorType: 'Syntax Error',
         message: "expected ';' before end of line",
-        compilerDump: `$ clang++ -std=c++20 -O2 main.cpp -o main\nmain.cpp:${lineNum}:${trimmed.length + 1}: error: expected ';' at end of statement\n    ${trimmed}\n    ${' '.repeat(trimmed.length)}^\n1 error generated.`,
+        compilerDump: `$ g++ -std=c++17 -O2 solution.cpp -o solution.exe\nsolution.cpp:${lineNum}:${trimmed.length + 1}: error: expected ';' before end of line\n    ${trimmed}\n    ${' '.repeat(trimmed.length)}^\ncompilation terminated.`,
         doubtTraceTip: "C++ statements must end with a semicolon ';'. Add ';' to the end of this statement."
       };
     }
@@ -672,9 +643,8 @@ export function generateTraceForCpp(rawCode: string): TraceStep[] {
             ]
           }
         ],
-        explanation: `Allocated dynamic Node with data = ${val} in Heap memory at ${address}. ${
-          prevNode ? `Linked previous node (${prevNode.data}) -> next to this new node.` : 'Assigned as head pointer.'
-        }`,
+        explanation: `Allocated dynamic Node with data = ${val} in Heap memory at ${address}. ${prevNode ? `Linked previous node (${prevNode.data}) -> next to this new node.` : 'Assigned as head pointer.'
+          }`,
         structureType: 'linked_list',
         linkedListState: {
           nodes: JSON.parse(JSON.stringify(nodesList)),
@@ -809,13 +779,12 @@ export function generateTraceForCpp(rawCode: string): TraceStep[] {
             ]
           }
         ],
-        explanation: `Iteration ${loopVar} = ${i}: Accessing ${arrName}[${i}] = ${arrElements[i]}.${
-          isUniqueFilter
+        explanation: `Iteration ${loopVar} = ${i}: Accessing ${arrName}[${i}] = ${arrElements[i]}.${isUniqueFilter
             ? isMatch
               ? ` Distinct from previous value (${arrElements[i - 1]}). Outputting "${arrElements[i]} ".`
               : ` Duplicate of previous value (${arrElements[i - 1]}). Skipping output.`
             : ` Printing value "${arrElements[i]} " to stdout.`
-        }`,
+          }`,
         structureType: 'array',
         arrayState: {
           name: arrName,
@@ -936,7 +905,7 @@ export function generateTraceForCpp(rawCode: string): TraceStep[] {
           variables: [{ name: 'return', type: 'int', value: 0 }]
         }
       ],
-      explanation: 'Code compiled and executed through C++20 Clang compiler engine.',
+      explanation: 'Code compiled and executed through Native Host g++ 16.1.0 engine.',
       structureType: 'basic'
     });
   }
@@ -945,37 +914,258 @@ export function generateTraceForCpp(rawCode: string): TraceStep[] {
   return steps;
 }
 
+// -------------------------------------------------------------------------
+// LeetCode-Style Testcase Parameter Parser & Field Synchronizer
+// -------------------------------------------------------------------------
+interface ParsedTestParam {
+  label: string;
+  value: string;
+  key: string;
+}
+
+function parseInputToParams(input: string, problem: PlacementProblem): ParsedTestParam[] {
+  const cleanInput = (input || '')
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, '\t')
+    .trim();
+  const lines = cleanInput.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 0) return [{ label: 'input =', value: '', key: 'raw' }];
+
+  // Two arrays e.g. "3 3\n1 3 5\n2 4 6"
+  if (lines.length === 3 && lines[0].includes(' ') && lines[1].includes(' ') && lines[2].includes(' ')) {
+    const arr1 = lines[1].split(/\s+/).join(', ');
+    const arr2 = lines[2].split(/\s+/).join(', ');
+    return [
+      { label: 'nums1 =', value: `[${arr1}]`, key: 'arr1' },
+      { label: 'nums2 =', value: `[${arr2}]`, key: 'arr2' }
+    ];
+  }
+
+  // Array + Target / K e.g. "6\n1 2 1 3 1 4\n1" or "5\n1 2 3 4 5\n2"
+  if (lines.length >= 3 && !isNaN(Number(lines[0])) && !isNaN(Number(lines[2]))) {
+    const items = lines[1].split(/\s+/).join(', ');
+    const isK =
+      problem.title.toLowerCase().includes('window') ||
+      problem.pattern.toLowerCase().includes('window') ||
+      problem.title.toLowerCase().includes('rotation') ||
+      problem.title.toLowerCase().includes('k');
+    return [
+      { label: 'nums =', value: `[${items}]`, key: 'nums' },
+      { label: isK ? 'k =' : 'target =', value: lines[2], key: 'target' }
+    ];
+  }
+
+  // Sliding window e.g. "8 3\n12 -1 -7 8 -15 30 16 28"
+  if (lines.length === 2 && lines[0].split(/\s+/).length === 2 && !isNaN(Number(lines[0].split(/\s+/)[0]))) {
+    const [, k] = lines[0].split(/\s+/);
+    const items = lines[1].split(/\s+/).join(', ');
+    return [
+      { label: 'nums =', value: `[${items}]`, key: 'nums' },
+      { label: 'k =', value: k, key: 'k' }
+    ];
+  }
+
+  // Standard Array with N e.g. "5\n10 4 8 -2 15"
+  if (lines.length === 2 && !isNaN(Number(lines[0]))) {
+    const items = lines[1].split(/\s+/).join(', ');
+    return [{ label: 'nums =', value: `[${items}]`, key: 'nums' }];
+  }
+
+  // Two strings e.g. "listen\nsilent"
+  if (lines.length === 2 && isNaN(Number(lines[0])) && isNaN(Number(lines[1]))) {
+    return [
+      { label: 's =', value: `"${lines[0]}"`, key: 's' },
+      { label: 't =', value: `"${lines[1]}"`, key: 't' }
+    ];
+  }
+
+  // Single string e.g. "racecar"
+  if (lines.length === 1 && isNaN(Number(lines[0])) && !lines[0].includes(' ')) {
+    return [{ label: 's =', value: `"${lines[0]}"`, key: 's' }];
+  }
+
+  // Single array line e.g. "1 2 3 4 5"
+  if (lines.length === 1 && lines[0].includes(' ')) {
+    const items = lines[0].split(/\s+/).join(', ');
+    return [{ label: 'nums =', value: `[${items}]`, key: 'nums' }];
+  }
+
+  // General fallback: return lines as labeled parameters
+  return lines.map((l, i) => ({
+    label: `param_${i + 1} =`,
+    value: l,
+    key: `param_${i + 1}`
+  }));
+}
+
+function updateFieldInInput(
+  rawInput: string,
+  fieldKey: string,
+  newValue: string,
+  problem: PlacementProblem
+): string {
+  const params = parseInputToParams(rawInput, problem);
+  const updatedParams = params.map((p) => (p.key === fieldKey ? { ...p, value: newValue } : p));
+
+  const numsParam = updatedParams.find((p) => p.key === 'nums');
+  const targetParam = updatedParams.find((p) => p.key === 'target');
+  const kParam = updatedParams.find((p) => p.key === 'k');
+
+  if (numsParam && (targetParam || kParam)) {
+    const rawTokens = numsParam.value.replace(/[\[\]\",]/g, ' ').trim().split(/\s+/).filter(Boolean);
+    const targetVal = (targetParam || kParam)?.value.trim() || '0';
+    if (kParam) {
+      return `${rawTokens.length} ${targetVal}\n${rawTokens.join(' ')}`;
+    } else {
+      return `${rawTokens.length}\n${rawTokens.join(' ')}\n${targetVal}`;
+    }
+  }
+
+  if (numsParam) {
+    const rawTokens = numsParam.value.replace(/[\[\]\",]/g, ' ').trim().split(/\s+/).filter(Boolean);
+    return `${rawTokens.length}\n${rawTokens.join(' ')}`;
+  }
+
+  const sParam = updatedParams.find((p) => p.key === 's');
+  const tParam = updatedParams.find((p) => p.key === 't');
+  if (sParam && tParam) {
+    const sVal = sParam.value.replace(/^\"|\"$/g, '');
+    const tVal = tParam.value.replace(/^\"|\"$/g, '');
+    return `${sVal}\n${tVal}`;
+  } else if (sParam) {
+    return sParam.value.replace(/^\"|\"$/g, '');
+  }
+
+  return updatedParams.map((p) => p.value).join('\n');
+}
+
+function cleanCompilerOutput(msg: string): string {
+  if (!msg) return '';
+  return msg
+    .replace(/(?:[a-zA-Z]:[\\\/][^:\n]+|[^\s:\n]+)\.cpp:(\d+):(\d+):/g, 'Line $1: Char $2:')
+    .replace(/(?:[a-zA-Z]:[\\\/][^:\n]+|[^\s:\n]+)\.cpp:/g, 'solution.cpp:');
+}
+
 // =========================================================================
 // MAIN COMPONENT: CODING LAB VIEW
 // =========================================================================
 export const CodingLabView: React.FC<CodingLabViewProps> = ({
-  onNavigateToNote,
+  onNavigateToNote: _onNavigateToNote,
   onNavigateTab,
-  onRecordCodingRun
+  onOpenVisualizer,
+  onRecordCodingRun,
+  initialProblemId
 }) => {
+  // 60-Question Placement Bank State
+  const [selectedProblemId, setSelectedProblemId] = useState<string>(
+    initialProblemId || PLACEMENT_QUESTION_BANK[0].id
+  );
+
+  // Sync when initialProblemId prop changes from problemset
+  useEffect(() => {
+    if (initialProblemId && initialProblemId !== selectedProblemId) {
+      handleSelectProblem(initialProblemId);
+    }
+  }, [initialProblemId]);
+  const [isProblemPickerOpen, setIsProblemPickerOpen] = useState<boolean>(false);
+  const [topicFilter, setTopicFilter] = useState<ProblemTopic | 'All'>('All');
+  const [difficultyFilter, setDifficultyFilter] = useState<DifficultyLevel | 'All'>('All');
+  const [problemSearchQuery, setProblemSearchQuery] = useState<string>('');
+
+  // Left Panel Sub-tab ('spec' | 'hints')
+  const [leftPanelTab, setLeftPanelTab] = useState<'spec' | 'hints'>('spec');
+  const [unlockedHintsCount, setUnlockedHintsCount] = useState<number>(0);
+  const [showSolutionModal, setShowSolutionModal] = useState<boolean>(false);
+
+  // Active Problem Object
+  const currentProblem: PlacementProblem =
+    getProblemById(selectedProblemId) || PLACEMENT_QUESTION_BANK[0];
+
   // Active Code in VS Code Editor
-  const [code, setCode] = useState<string>(STARTER_TEMPLATES[0].code);
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(STARTER_TEMPLATES[0].id);
+  const [code, setCode] = useState<string>(currentProblem.starterCode);
+
+  // Console Tab ('testcase' | 'result' | 'trace')
+  const [consoleTab, setConsoleTab] = useState<'testcase' | 'result' | 'trace'>('testcase');
+  const [isRawInputMode, setIsRawInputMode] = useState<boolean>(false);
+
+  // User-Editable Test Cases (Public benchmark cases by default + custom user-added cases)
+  // Hidden test cases are intentionally omitted from here and only evaluated during Submit.
+  interface UserTestCaseItem {
+    id: string;
+    name: string;
+    input: string;
+    expectedOutput?: string;
+    isCustom: boolean;
+  }
+
+  const [userTestCases, setUserTestCases] = useState<UserTestCaseItem[]>(() => {
+    return currentProblem.testCases
+      .filter((tc) => tc.isPublic)
+      .map((tc, idx) => ({
+        id: `public-${idx}`,
+        name: `Case ${idx + 1}`,
+        input: tc.input,
+        expectedOutput: tc.expectedOutput,
+        isCustom: false
+      }));
+  });
+  const [selectedCaseIdx, setSelectedCaseIdx] = useState<number>(0);
+
+  // Structured Execution & LeetCode-Style Result State
+  interface CaseExecutionResult {
+    input: string;
+    expectedOutput: string;
+    actualOutput: string;
+    passed: boolean;
+    status: 'accepted' | 'wrong_answer' | 'runtime_error' | 'time_limit_exceeded';
+    runtimeMs: number;
+    isPublic: boolean;
+    isEdgeCase?: boolean;
+    explanation?: string;
+  }
+
+  interface ExecutionResultState {
+    type: 'accepted' | 'wrong_answer' | 'compile_error' | 'runtime_error' | 'time_limit_exceeded';
+    statusText: string;
+    isSubmission: boolean;
+    runtimeMs: number;
+    compilationTimeMs?: number;
+    totalPassed: number;
+    totalCases: number;
+    cases: CaseExecutionResult[];
+    selectedResultCaseIdx: number;
+    customOutput?: {
+      stdin: string;
+      stdout: string;
+      runtimeError?: string;
+      runtimeMs: number;
+    };
+    compileError?: {
+      line: number;
+      column: number;
+      message: string;
+      rawDump: string;
+      doubtTraceTip?: string;
+    };
+    runtimeError?: {
+      message: string;
+      input?: string;
+    };
+  }
+
+  const [execResult, setExecResult] = useState<ExecutionResultState | null>(null);
+  const [isExecuting, setIsExecuting] = useState<boolean>(false);
 
   // Compiler Diagnostics & Error State
   const [diagnostic, setDiagnostic] = useState<CompilerDiagnostic | null>(null);
-  const [isCompiling, setIsCompiling] = useState<boolean>(false);
-  const [compilerStatus, setCompilerStatus] = useState<{
-    compilerName: string;
-    executionTimeMs?: number;
-    compilationTimeMs?: number;
-    status: 'idle' | 'compiling' | 'success' | 'error';
-  }>({
-    compilerName: 'g++ (GCC 16.1.0 C++20 ISO Standard)',
-    status: 'idle'
-  });
 
-  // Stepper & Trace State
-  const [steps, setSteps] = useState<TraceStep[]>(() => generateTraceForCpp(STARTER_TEMPLATES[0].code));
+  // Stepper & Trace State (Python Tutor Standard)
+  const [steps, setSteps] = useState<TraceStep[]>(() =>
+    traceCppCode(currentProblem.starterCode, currentProblem.testCases[0]?.input || '')
+  );
   const [currentStepIdx, setCurrentStepIdx] = useState<number>(0);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1000);
-  const playTimerRef = useRef<any>(null);
+  const [isTraceFullScreen, setIsTraceFullScreen] = useState<boolean>(false);
 
   // Benchmarking Feedback
   const [benchmarkToast, setBenchmarkToast] = useState<string | null>(null);
@@ -992,141 +1182,64 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
     structureType: 'basic'
   };
 
-  // Compile & Re-Trace whenever user runs code (Real GCC 16.1.0 C++20 Compiler Integration)
-  const handleRunAndTrace = async () => {
-    setIsPlaying(false);
-    setIsCompiling(true);
-    setCompilerStatus((prev) => ({ ...prev, status: 'compiling' }));
-
-    try {
-      // 1. Real native C++20 execution via g++.exe backend endpoint
-      const response = await fetch('/api/compile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code })
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setIsCompiling(false);
-
-        if (!data.success) {
-          // Authentic GCC 16.1.0 compiler error or runtime error
-          const rawErr = data.compilerError || data.runtimeError || data.error || 'Compilation failed';
-          const errLine = typeof data.line === 'number' && data.line > 0 ? data.line : 1;
-          const errCol = data.column || 1;
-
-          // Intelligent DoubtTrace reasoning for the real GCC error
-          let doubtTip = 'DoubtTrace: Review syntax, tokens, and type declarations on or before this line.';
-          if (rawErr.includes('expected \';\'') || rawErr.includes('expected semicolon')) {
-            doubtTip = 'DoubtTrace: Missing semicolon (;). In C++, every statement or declaration must end with a semicolon.';
-          } else if (rawErr.includes('not declared in this scope') || rawErr.includes('undeclared identifier')) {
-            const idMatch = rawErr.match(/'(\w+)'/);
-            const varName = idMatch ? idMatch[1] : 'this identifier';
-            doubtTip = `DoubtTrace: '${varName}' is not defined. Ensure it is spelled correctly and declared before this line, or include the missing standard header (e.g. #include <vector>, #include <string>).`;
-          } else if (rawErr.includes('Time Limit Exceeded')) {
-            doubtTip = 'DoubtTrace: Infinite loop detected! The execution was safely terminated after 4,000ms. Check that your loop termination condition eventually evaluates to false.';
-          } else if (rawErr.includes('Segmentation fault') || rawErr.includes('core dumped')) {
-            doubtTip = 'DoubtTrace: Memory Access Fault (SIGSEGV). Your code attempted to dereference a nullptr or accessed an array index out of bounds.';
-          }
-
-          const diag: CompilerDiagnostic = {
-            isError: true,
-            line: errLine,
-            column: errCol,
-            errorType: data.runtimeError ? 'Runtime Error (DoubtTrace)' : 'Compilation Error',
-            message: rawErr.split('\n')[0].replace(/^.*:\s*error:\s*/, '') || 'Compilation failed',
-            compilerDump: rawErr,
-            doubtTraceTip: doubtTip
-          };
-
-          setDiagnostic(diag);
-          setCompilerStatus({
-            compilerName: data.compiler || 'g++ (GCC 16.1.0 C++20)',
-            compilationTimeMs: data.compilationTimeMs,
-            status: 'error'
-          });
-
-          setSteps([
-            {
-              stepNumber: 1,
-              totalSteps: 1,
-              executedLine: errLine,
-              nextLine: errLine,
-              stdout: rawErr,
-              stackFrames: [],
-              explanation: `Compiler Error on Line ${errLine}: ${diag.message}`,
-              structureType: 'basic'
-            }
-          ]);
-          setCurrentStepIdx(0);
-          return;
-        }
-
-        // Compilation & execution succeeded!
-        setDiagnostic(null);
-        setCompilerStatus({
-          compilerName: data.compiler || 'g++ (GCC 16.1.0 C++20)',
-          executionTimeMs: data.executionTimeMs,
-          compilationTimeMs: data.compilationTimeMs,
-          status: 'success'
-        });
-
-        // Generate dynamic memory trace and populate with authentic binary stdout
-        const newSteps = generateTraceForCpp(code);
-        if (data.stdout && newSteps.length > 0) {
-          // Replace final output with real execution stdout from the binary
-          newSteps[newSteps.length - 1].stdout = data.stdout;
-        }
-        setSteps(newSteps);
-        setCurrentStepIdx(0);
-        return;
-      }
-    } catch (_) {
-      // Dev server middleware fallback (if offline or static export)
-    }
-
-    // Fallback: Client-side static analyzer if backend unreachable
-    setIsCompiling(false);
-    const err = validateCppCode(code);
-
-    if (err) {
-      setDiagnostic(err);
-      setCompilerStatus((prev) => ({ ...prev, status: 'error' }));
-      setSteps([
-        {
-          stepNumber: 1,
-          totalSteps: 1,
-          executedLine: err.line,
-          nextLine: err.line,
-          stdout: err.compilerDump,
-          stackFrames: [],
-          explanation: `Compilation / Diagnostic Error on Line ${err.line}: ${err.message}`,
-          structureType: 'basic'
-        }
-      ]);
-      setCurrentStepIdx(0);
-    } else {
+  // Change Active Problem
+  const handleSelectProblem = (probId: string) => {
+    const prob = getProblemById(probId);
+    if (prob) {
+      setSelectedProblemId(probId);
+      setCode(prob.starterCode);
       setDiagnostic(null);
-      setCompilerStatus((prev) => ({ ...prev, status: 'success' }));
-      const newSteps = generateTraceForCpp(code);
+      setExecResult(null);
+      // Load ONLY public test cases; hidden cases are preserved strictly for submission
+      const publicCases = prob.testCases
+        .filter((tc) => tc.isPublic)
+        .map((tc, idx) => ({
+          id: `public-${idx}`,
+          name: `Case ${idx + 1}`,
+          input: tc.input,
+          expectedOutput: tc.expectedOutput,
+          isCustom: false
+        }));
+      setUserTestCases(publicCases);
+      setSelectedCaseIdx(0);
+      setUnlockedHintsCount(0);
+      setIsProblemPickerOpen(false);
+      const newSteps = traceCppCode(prob.starterCode, prob.testCases[0]?.input || '');
       setSteps(newSteps);
       setCurrentStepIdx(0);
+      setConsoleTab('testcase');
     }
   };
 
-  // Change Template
-  const handleSelectTemplate = (templateId: string) => {
-    const tmpl = STARTER_TEMPLATES.find((t) => t.id === templateId);
-    if (tmpl) {
-      setSelectedTemplateId(templateId);
-      setCode(tmpl.code);
-      setDiagnostic(null);
-      setIsPlaying(false);
-      const newSteps = generateTraceForCpp(tmpl.code);
-      setSteps(newSteps);
-      setCurrentStepIdx(0);
+  // Add a new custom test case (LeetCode style '+')
+  const handleAddTestCase = () => {
+    const newIdx = userTestCases.length + 1;
+    const newCase: UserTestCaseItem = {
+      id: `custom-${Date.now()}`,
+      name: `Case ${newIdx}`,
+      input: userTestCases[0]?.input || '',
+      isCustom: true
+    };
+    const nextCases = [...userTestCases, newCase];
+    setUserTestCases(nextCases);
+    setSelectedCaseIdx(nextCases.length - 1);
+  };
+
+  // Remove a custom test case
+  const handleRemoveTestCase = (idxToRemove: number) => {
+    if (userTestCases.length <= 1) return;
+    const nextCases = userTestCases.filter((_, i) => i !== idxToRemove);
+    setUserTestCases(nextCases);
+    if (selectedCaseIdx >= nextCases.length) {
+      setSelectedCaseIdx(Math.max(0, nextCases.length - 1));
     }
+  };
+
+  // Update input for a specific test case
+  const handleUpdateTestCaseInput = (idx: number, newInput: string) => {
+    setUserTestCases((prev) =>
+      prev.map((c, i) => (i === idx ? { ...c, input: newInput } : c))
+    );
   };
 
   // Handle Tab Indentation inside Code Editor Textarea
@@ -1143,733 +1256,1505 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
       }, 0);
     } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
-      handleRunAndTrace();
+      handleRunCode();
     }
   };
 
-  // Stepper handlers
-  const handleFirst = () => {
-    setIsPlaying(false);
-    setCurrentStepIdx(0);
-  };
-  const handlePrev = () => {
-    setIsPlaying(false);
-    setCurrentStepIdx((s) => Math.max(0, s - 1));
-  };
-  const handleNext = () => {
-    setIsPlaying(false);
-    setCurrentStepIdx((s) => Math.min(steps.length - 1, s + 1));
-  };
-  const handleLast = () => {
-    setIsPlaying(false);
-    setCurrentStepIdx(steps.length - 1);
-  };
+  // Run Code (Runs public cases + any custom added cases, evaluating against reference solution)
+  const handleRunCode = async () => {
+    setIsExecuting(true);
+    setDiagnostic(null);
+    setConsoleTab('result');
 
-  // Auto-play timer
-  useEffect(() => {
-    if (isPlaying && !diagnostic) {
-      playTimerRef.current = setInterval(() => {
-        setCurrentStepIdx((prev) => {
-          if (prev < steps.length - 1) {
-            return prev + 1;
-          } else {
-            setIsPlaying(false);
-            return prev;
-          }
-        });
-      }, playbackSpeed);
-    } else {
-      clearInterval(playTimerRef.current);
-    }
-    return () => clearInterval(playTimerRef.current);
-  }, [isPlaying, steps.length, playbackSpeed, diagnostic]);
-
-  // Record Run to Dashboard
-  const handleBenchmarkRun = () => {
-    if (!onRecordCodingRun) return;
-
-    if (diagnostic) {
-      setBenchmarkToast('Cannot benchmark solution with compilation errors. Please fix the code first.');
-      setTimeout(() => setBenchmarkToast(null), 5000);
+    if (!code || !code.trim()) {
+      const errDiag: CompilerDiagnostic = {
+        isError: true,
+        line: 1,
+        column: 1,
+        errorType: 'Compilation Error',
+        message: 'No C++ source code provided to compile.',
+        compilerDump: 'g++: fatal error: no input files\ncompilation terminated.',
+        doubtTraceTip: 'The code editor is empty. Enter your C++17 solution code before running.'
+      };
+      setDiagnostic(errDiag);
+      setExecResult({
+        type: 'compile_error',
+        statusText: 'Compile Error',
+        isSubmission: false,
+        runtimeMs: 0,
+        totalPassed: 0,
+        totalCases: 0,
+        cases: [],
+        selectedResultCaseIdx: 0,
+        compileError: {
+          line: 1,
+          column: 1,
+          message: 'No C++ source code provided to compile.',
+          rawDump: 'g++: fatal error: no input files\ncompilation terminated.',
+          doubtTraceTip: 'The code editor is empty. Enter your C++17 solution code before running.'
+        }
+      });
+      setIsExecuting(false);
       return;
     }
 
-    onRecordCodingRun({
-      programId: selectedTemplateId || 'custom-code',
-      title: 'Custom C++ DSA Implementation',
-      category: activeStep.structureType.toUpperCase(),
-      difficulty: 'Intermediate',
-      timeComplexity: 'O(N) Optimal',
-      spaceComplexity: 'O(1) In-Place',
-      isOptimal: true
-    });
+    try {
+      const response = await fetch('/api/compile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code,
+          referenceCode: currentProblem.referenceSolution,
+          testCases: userTestCases.map((tc) => ({
+            input: tc.input,
+            expectedOutput: tc.expectedOutput || ''
+          }))
+        })
+      });
 
-    setBenchmarkToast('Solution Benchmarked! +30 Elo, +45 XP, Code Quality 98% recorded to Dashboard.');
-    setTimeout(() => {
-      setBenchmarkToast(null);
-    }, 6000);
+      if (response.ok) {
+        const data = await response.json();
+        if (!data.success && data.status === 'compilation_error') {
+          const cleanDump = cleanCompilerOutput(data.compilerError || '');
+          const errDiag: CompilerDiagnostic = {
+            isError: true,
+            line: data.line || 1,
+            column: data.column || 1,
+            errorType: 'Compilation Error',
+            message: cleanDump.split('\n')[0] || 'Compilation failed',
+            compilerDump: cleanDump,
+            doubtTraceTip: 'DoubtTrace: Fix the compilation error identified by GCC above before running.'
+          };
+          setDiagnostic(errDiag);
+          setExecResult({
+            type: 'compile_error',
+            statusText: 'Compile Error',
+            isSubmission: false,
+            runtimeMs: 0,
+            compilationTimeMs: data.compilationTimeMs,
+            totalPassed: 0,
+            totalCases: userTestCases.length,
+            cases: [],
+            selectedResultCaseIdx: 0,
+            compileError: {
+              line: data.line || 1,
+              column: data.column || 1,
+              message: cleanDump.split('\n')[0] || 'Compilation failed',
+              rawDump: cleanDump,
+              doubtTraceTip: 'DoubtTrace: Fix the compilation error identified by GCC above before running.'
+            }
+          });
+          setIsExecuting(false);
+          return;
+        }
+
+        if (Array.isArray(data.results)) {
+          const casesResult: CaseExecutionResult[] = data.results.map((res: any, idx: number) => {
+            const tc = userTestCases[idx];
+            return {
+              input: tc.input,
+              expectedOutput: res.expectedOutput || tc.expectedOutput || '',
+              actualOutput: res.actualOutput || '<no stdout produced>',
+              passed: res.passed,
+              status: res.status,
+              runtimeMs: res.executionTimeMs || 1.0,
+              isPublic: true,
+              isEdgeCase: false,
+              explanation: tc.isCustom ? 'Custom testcase evaluated dynamically against reference solution' : undefined
+            };
+          });
+
+          const totalPassed = casesResult.filter((c) => c.passed).length;
+          const allPassed = totalPassed === casesResult.length;
+          const totalRuntime = casesResult.reduce((acc, c) => acc + c.runtimeMs, 0);
+          const firstFailIdx = casesResult.findIndex((c) => !c.passed);
+
+          setExecResult({
+            type: allPassed ? 'accepted' : 'wrong_answer',
+            statusText: allPassed ? 'Accepted' : 'Wrong Answer',
+            isSubmission: false,
+            runtimeMs: Math.round(totalRuntime * 10) / 10,
+            compilationTimeMs: data.compilationTimeMs,
+            totalPassed,
+            totalCases: casesResult.length,
+            cases: casesResult,
+            selectedResultCaseIdx: firstFailIdx >= 0 ? firstFailIdx : 0
+          });
+        }
+      }
+    } catch (e: any) {
+      setExecResult({
+        type: 'runtime_error',
+        statusText: 'Execution Server Error',
+        isSubmission: false,
+        runtimeMs: 0,
+        totalPassed: 0,
+        totalCases: 0,
+        cases: [],
+        selectedResultCaseIdx: 0,
+        runtimeError: { message: `Unable to connect to host compiler: ${e.message}` }
+      });
+    } finally {
+      setIsExecuting(false);
+    }
   };
+
+  // Submit Code (Evaluates all public & hidden test cases, records progress)
+  const handleSubmitCode = async () => {
+    setIsExecuting(true);
+    setDiagnostic(null);
+    setConsoleTab('result');
+
+    if (!code || !code.trim()) {
+      const errDiag: CompilerDiagnostic = {
+        isError: true,
+        line: 1,
+        column: 1,
+        errorType: 'Compilation Error',
+        message: 'No C++ source code provided to compile.',
+        compilerDump: 'g++: fatal error: no input files\ncompilation terminated.',
+        doubtTraceTip: 'The code editor is empty. Enter your C++17 solution code before submitting.'
+      };
+      setDiagnostic(errDiag);
+      setExecResult({
+        type: 'compile_error',
+        statusText: 'Compile Error',
+        isSubmission: true,
+        runtimeMs: 0,
+        totalPassed: 0,
+        totalCases: 0,
+        cases: [],
+        selectedResultCaseIdx: 0,
+        compileError: {
+          line: 1,
+          column: 1,
+          message: 'No C++ source code provided to compile.',
+          rawDump: 'g++: fatal error: no input files\ncompilation terminated.',
+          doubtTraceTip: 'The code editor is empty. Enter your C++17 solution code before submitting.'
+        }
+      });
+      setIsExecuting(false);
+      return;
+    }
+
+    try {
+      const response = await fetch('/api/compile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code,
+          testCases: currentProblem.testCases.map((tc) => ({
+            input: tc.input,
+            expectedOutput: tc.expectedOutput
+          }))
+        })
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        if (!data.success && data.status === 'compilation_error') {
+          const cleanDump = cleanCompilerOutput(data.compilerError || '');
+          const errDiag: CompilerDiagnostic = {
+            isError: true,
+            line: data.line || 1,
+            column: data.column || 1,
+            errorType: 'Compilation Error',
+            message: cleanDump.split('\n')[0] || 'Compilation failed',
+            compilerDump: cleanDump,
+            doubtTraceTip: 'DoubtTrace: Fix the compilation error identified by GCC above before running.'
+          };
+          setDiagnostic(errDiag);
+          setExecResult({
+            type: 'compile_error',
+            statusText: 'Compile Error',
+            isSubmission: true,
+            runtimeMs: 0,
+            compilationTimeMs: data.compilationTimeMs,
+            totalPassed: 0,
+            totalCases: currentProblem.testCases.length,
+            cases: [],
+            selectedResultCaseIdx: 0,
+            compileError: {
+              line: data.line || 1,
+              column: data.column || 1,
+              message: cleanDump.split('\n')[0] || 'Compilation failed',
+              rawDump: cleanDump,
+              doubtTraceTip: 'DoubtTrace: Fix the compilation error identified by GCC above before running.'
+            }
+          });
+          setIsExecuting(false);
+          return;
+        }
+
+        if (Array.isArray(data.results)) {
+          const casesResult: CaseExecutionResult[] = data.results.map((res: any, idx: number) => {
+            const tc = currentProblem.testCases[idx];
+            return {
+              input: tc.input,
+              expectedOutput: tc.expectedOutput,
+              actualOutput: res.actualOutput || '<no stdout produced>',
+              passed: res.passed,
+              status: res.status,
+              runtimeMs: res.executionTimeMs || 1.0,
+              isPublic: tc.isPublic,
+              isEdgeCase: tc.isEdgeCase,
+              explanation: tc.explanation
+            };
+          });
+
+          const totalPassed = casesResult.filter((c) => c.passed).length;
+          const allPassed = totalPassed === casesResult.length;
+          const totalRuntime = casesResult.reduce((acc, c) => acc + c.runtimeMs, 0);
+          const firstFailIdx = casesResult.findIndex((c) => !c.passed);
+
+          let statusText = 'Accepted';
+          if (!allPassed) {
+            const failedCase = casesResult[firstFailIdx];
+            if (failedCase && !failedCase.isPublic) {
+              statusText = `Wrong Answer (Failed on Hidden Testcase #${firstFailIdx + 1})`;
+            } else {
+              statusText = 'Wrong Answer';
+            }
+          }
+
+          setExecResult({
+            type: allPassed ? 'accepted' : 'wrong_answer',
+            statusText,
+            isSubmission: true,
+            runtimeMs: Math.round(totalRuntime * 10) / 10,
+            compilationTimeMs: data.compilationTimeMs,
+            totalPassed,
+            totalCases: casesResult.length,
+            cases: casesResult,
+            selectedResultCaseIdx: firstFailIdx >= 0 ? firstFailIdx : 0
+          });
+
+          if (allPassed) {
+            try {
+              const solved = JSON.parse(localStorage.getItem('traceon_solved_problem_ids') || '[]');
+              if (!solved.includes(currentProblem.id)) {
+                solved.push(currentProblem.id);
+                localStorage.setItem('traceon_solved_problem_ids', JSON.stringify(solved));
+              }
+            } catch (_) { }
+
+            if (onRecordCodingRun) {
+              onRecordCodingRun({
+                programId: currentProblem.id,
+                title: currentProblem.title,
+                category: currentProblem.topic,
+                difficulty: currentProblem.difficulty === 'Beginner' ? 'Beginner' : currentProblem.difficulty === 'Intermediate' ? 'Intermediate' : 'Hard',
+                timeComplexity: currentProblem.timeComplexity,
+                spaceComplexity: currentProblem.spaceComplexity,
+                isOptimal: true
+              });
+            }
+            setBenchmarkToast(`Accepted! All ${casesResult.length} test cases passed on g++ 16.1.0 (+45 XP)`);
+            setTimeout(() => setBenchmarkToast(null), 6000);
+          }
+        }
+      }
+    } catch (e: any) {
+      setExecResult({
+        type: 'runtime_error',
+        statusText: 'Execution Server Error',
+        isSubmission: true,
+        runtimeMs: 0,
+        totalPassed: 0,
+        totalCases: 0,
+        cases: [],
+        selectedResultCaseIdx: 0,
+        runtimeError: { message: `Unable to connect to host compiler: ${e.message}` }
+      });
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  // Compile & Trace in TraceON Memory Visualizer (Python Tutor C++)
+  const handleRunAndTrace = () => {
+    const activeInput = userTestCases[selectedCaseIdx]?.input || '';
+    if (onOpenVisualizer) {
+      onOpenVisualizer(code, activeInput);
+      return;
+    }
+    setConsoleTab('trace');
+    const newSteps = traceCppCode(code, activeInput);
+    setSteps(newSteps);
+    setCurrentStepIdx(0);
+    setDiagnostic(null);
+  };
+
+  // Filtered problem list for picker modal
+  const filteredProblems = PLACEMENT_QUESTION_BANK.filter((p) => {
+    const matchTopic = topicFilter === 'All' || p.topic === topicFilter;
+    const matchDiff = difficultyFilter === 'All' || p.difficulty === difficultyFilter;
+    const matchSearch =
+      problemSearchQuery.trim() === '' ||
+      p.title.toLowerCase().includes(problemSearchQuery.toLowerCase()) ||
+      p.id.toLowerCase().includes(problemSearchQuery.toLowerCase()) ||
+      p.companies.some((c) => c.toLowerCase().includes(problemSearchQuery.toLowerCase())) ||
+      p.pattern.toLowerCase().includes(problemSearchQuery.toLowerCase());
+    return matchTopic && matchDiff && matchSearch;
+  });
 
   const lineCount = code.split('\n').length;
 
   return (
-    <div className="flex-1 py-6 px-4 sm:px-8 w-full max-w-[1700px] mx-auto space-y-6 animate-in fade-in duration-300 font-sans">
+    <div className="flex-1 py-4 px-3 sm:px-6 w-full max-w-[1800px] mx-auto space-y-4 animate-in fade-in duration-300 font-sans">
 
-      {/* 1. TOP HEADER BAR */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-mono font-bold uppercase tracking-wider text-cyan-700 bg-cyan-50 px-2.5 py-0.5 rounded border border-cyan-200">
-              Coding Lab
-            </span>
-            <span className="text-slate-300">&bull;</span>
-            <span className="text-xs font-mono text-slate-600 font-bold flex items-center gap-1.5">
-              <Cpu className="w-3.5 h-3.5 text-cyan-600" />
-              <span>Compiler: Clang 16 / GCC 13 (C++20 ISO Standard)</span>
-            </span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-950 tracking-tight">
-            VS Code C++ Editor &amp; Per-Iteration Execution Visualizer
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-600 font-medium max-w-2xl">
-            Write any C++ code. Live compiler diagnostics catch syntax and runtime errors with DoubtTrace tips, while the visualizer renders your memory step-by-step.
-          </p>
-        </div>
+      {/* 1. TOP HEADER & PROBLEM NAVIGATOR BAR */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
 
-        {/* Header Right Actions */}
-        <div className="flex flex-wrap items-center gap-2.5 flex-shrink-0">
-          {onNavigateToNote && (
-            <button
-              onClick={() => onNavigateToNote('F01')}
-              className="text-xs font-bold text-cyan-700 hover:text-cyan-800 bg-white hover:bg-slate-50 border border-slate-200 px-3.5 py-2 rounded-xl shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
-            >
-              <span>Theory Notes</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          <button
-            onClick={handleBenchmarkRun}
-            className="px-4 py-2 rounded-xl text-xs font-mono font-black bg-slate-900 hover:bg-slate-800 text-white flex items-center gap-2 transition-all shadow-xs cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Benchmark to Dashboard</span>
-          </button>
-
+        {/* Left: Problem Selector Trigger & Steppers */}
+        <div className="flex flex-wrap items-center gap-2">
           {onNavigateTab && (
             <button
-              onClick={() => onNavigateTab('dashboard')}
-              className="text-xs font-bold text-slate-700 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 px-3.5 py-2 rounded-xl shadow-xs transition-colors cursor-pointer"
+              onClick={() => onNavigateTab('problemset')}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-mono font-bold transition-all cursor-pointer group shadow-2xs"
+              title="Back to LeetCode-style Problemset Questionnaire"
             >
-              Dashboard
+              <Code2 className="w-3.5 h-3.5 text-cyan-600 group-hover:-translate-x-0.5 transition-transform" />
+              <span>◀ All Problems (60)</span>
             </button>
           )}
+
+          {/* Quick Problem Picker Trigger Button */}
+          <button
+            onClick={() => setIsProblemPickerOpen(true)}
+            className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-mono font-bold shadow-xs transition-all cursor-pointer group"
+          >
+            <BookOpen className="w-4 h-4 text-cyan-400 group-hover:scale-110 transition-transform" />
+            <span className="text-cyan-400 font-black">{currentProblem.id}</span>
+            <span className="text-slate-300 max-w-[220px] sm:max-w-[340px] truncate">{currentProblem.title}</span>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+          </button>
+
+          {/* Difficulty Badge */}
+          <span
+            className={`text-[11px] font-mono font-black uppercase px-2.5 py-1 rounded-lg border ${currentProblem.difficulty === 'Beginner'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : currentProblem.difficulty === 'Intermediate'
+                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                  : 'bg-purple-50 text-purple-800 border-purple-200'
+              }`}
+          >
+            {currentProblem.difficulty}
+          </span>
+
+          {/* Topic Capsule */}
+          <span className="text-xs font-mono font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
+            {currentProblem.topic}
+          </span>
+        </div>
+
+        {/* Right side: Clean host compiler indicator */}
+        <div className="flex items-center gap-2 text-xs font-mono text-slate-500">
+          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          <span className="font-bold text-slate-700">Native Judge: g++ 16.1.0</span>
         </div>
       </div>
 
       {/* Benchmark Notification Toast */}
       {benchmarkToast && (
-        <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-300 text-emerald-950 flex items-center justify-between shadow-sm animate-in slide-in-from-top-2 duration-200">
-          <div className="flex items-center gap-3">
+        <div className="p-3.5 rounded-xl bg-emerald-50 border-2 border-emerald-300 text-emerald-950 flex items-center justify-between shadow-xs animate-in slide-in-from-top-2 duration-200">
+          <div className="flex items-center gap-2.5">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
             <span className="text-xs font-mono font-bold">{benchmarkToast}</span>
           </div>
           {onNavigateTab && (
             <button
               onClick={() => onNavigateTab('dashboard')}
-              className="text-xs font-mono font-bold text-emerald-800 underline hover:text-emerald-950 cursor-pointer ml-4"
+              className="text-xs font-mono font-bold text-emerald-800 underline hover:text-emerald-950 cursor-pointer"
             >
-              View on Dashboard &rarr;
+              View Dashboard &rarr;
             </button>
           )}
         </div>
       )}
 
-      {/* 2. DUAL-PANE WORKSPACE: LEFT = VS CODE EDITOR, RIGHT = DYNAMIC VISUALIZER */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* 2. DUAL-PANE WORKSPACE: LEFT = PROBLEM STATEMENT & CONTEXT, RIGHT = EDITOR & TRACER */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
 
-        {/* -----------------------------------------------------------------
-            LEFT PANE: VS CODE-STYLE BLACK CODE EDITOR (6 COLS)
-            ----------------------------------------------------------------- */}
-        <div className="lg:col-span-6 bg-[#18181b] rounded-3xl border-2 border-slate-800 shadow-xl overflow-hidden flex flex-col min-h-[740px]">
+        {/* =================================================================
+            LEFT COLUMN (5 COLS): SCENARIO & PROBLEM SPECIFICATION
+            ================================================================= */}
+        <div className="lg:col-span-5 bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden flex flex-col min-h-[760px]">
 
-          {/* VS Code Window Header Bar */}
-          <div className="px-4 py-2.5 bg-[#121215] border-b border-slate-800 flex items-center justify-between text-xs font-mono select-none">
-            <div className="flex items-center gap-3">
-              {/* macOS Window Control Dots */}
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-[#FF5F56] inline-block"></span>
-                <span className="w-3 h-3 rounded-full bg-[#FFBD2E] inline-block"></span>
-                <span className="w-3 h-3 rounded-full bg-[#27C93F] inline-block"></span>
-              </div>
-
-              {/* Active Tab */}
-              <div className="flex items-center gap-2 bg-[#18181b] px-3 py-1 rounded-t-lg border-t-2 border-cyan-400 text-slate-200 font-bold text-xs">
-                <FileCode2 className="w-3.5 h-3.5 text-cyan-400" />
-                <span>main.cpp</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-slate-500 ml-1"></span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 text-[11px] text-slate-400">
-              <span className="bg-slate-800/80 px-2 py-0.5 rounded text-cyan-400 font-bold">
-                C++20 (Clang-16)
-              </span>
-              <span>{lineCount} lines</span>
-            </div>
-          </div>
-
-          {/* Editor Action Toolbar */}
-          <div className="px-4 py-2.5 bg-[#1f1f23] border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+          {/* Problem Card Header */}
+          <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="text-[11px] font-mono text-slate-400 font-bold uppercase">
-                Template:
+              <span className="text-xs font-mono font-black text-cyan-800 bg-cyan-100/70 px-2 py-0.5 rounded border border-cyan-300">
+                {currentProblem.id}
               </span>
-              <select
-                value={selectedTemplateId}
-                onChange={(e) => handleSelectTemplate(e.target.value)}
-                className="bg-[#121215] border border-slate-700 text-slate-200 rounded-xl px-2.5 py-1 text-xs font-mono font-bold focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer"
-              >
-                {STARTER_TEMPLATES.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.title}
-                  </option>
-                ))}
-              </select>
+              <span className="text-xs font-mono text-slate-500 font-bold truncate max-w-[200px]">
+                {currentProblem.pattern}
+              </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            {/* Sub-tabs: Spec vs Hints */}
+            <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200">
               <button
-                onClick={() => {
-                  setCode('');
-                  setDiagnostic(null);
-                }}
-                className="px-2.5 py-1 text-slate-400 hover:text-slate-200 bg-slate-800/50 hover:bg-slate-800 rounded-lg text-xs font-mono font-bold transition-colors cursor-pointer"
-                title="Clear code"
+                onClick={() => setLeftPanelTab('spec')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold font-mono transition-colors cursor-pointer ${leftPanelTab === 'spec' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
               >
-                Clear
+                Problem
               </button>
               <button
-                onClick={() => handleSelectTemplate(selectedTemplateId)}
-                className="px-2.5 py-1 text-slate-400 hover:text-slate-200 bg-slate-800/50 hover:bg-slate-800 rounded-lg text-xs font-mono font-bold transition-colors cursor-pointer"
-                title="Reset template"
+                onClick={() => setLeftPanelTab('hints')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold font-mono transition-colors cursor-pointer flex items-center gap-1 ${leftPanelTab === 'hints' ? 'bg-amber-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
               >
-                Reset
-              </button>
-              <button
-                onClick={handleRunAndTrace}
-                disabled={isCompiling}
-                className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:cursor-not-allowed text-white font-mono font-black text-xs flex items-center gap-1.5 shadow-md shadow-emerald-950 transition-all cursor-pointer"
-                title="Run code and update visualization (Ctrl+Enter)"
-              >
-                {isCompiling ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Compiling...</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>Run &amp; Trace</span>
-                  </>
-                )}
+                <HelpCircle className="w-3 h-3" />
+                <span>Hints ({currentProblem.hints.length})</span>
               </button>
             </div>
           </div>
 
-          {/* Code Surface: Line Numbers + Editable Textarea with Active/Error Line Highlighting */}
-          <div className="flex-1 flex font-mono text-xs overflow-hidden relative min-h-[580px] bg-[#18181b]">
-            {/* Line Numbers Gutter */}
-            <div className="w-12 bg-[#141416] py-4 text-right pr-3 select-none text-slate-500 border-r border-slate-800/80 space-y-0 text-xs leading-6">
-              {Array.from({ length: Math.max(lineCount, 25) }).map((_, i) => {
-                const lineNum = i + 1;
-                const isExecuted = lineNum === activeStep.executedLine && !diagnostic;
-                const isErrorLine = diagnostic && diagnostic.line === lineNum;
+          {/* Left Panel Content */}
+          <div className="p-5 flex-1 overflow-y-auto max-h-[760px] space-y-4 text-xs font-sans text-slate-700 leading-relaxed">
 
-                return (
-                  <div
-                    key={i}
-                    className={`h-6 flex items-center justify-end ${
-                      isErrorLine
-                        ? 'text-rose-400 font-black'
-                        : isExecuted
-                          ? 'text-emerald-400 font-black'
-                          : ''
-                    }`}
-                  >
-                    {isErrorLine && <span className="mr-1 text-[11px]" title="Error on this line">❌</span>}
-                    {!isErrorLine && isExecuted && <span className="mr-1 text-[10px]">&#10140;</span>}
-                    <span>{lineNum}</span>
+            {leftPanelTab === 'spec' && (
+              <>
+                {/* Title & Target Companies */}
+                <div className="space-y-2">
+                  <h2 className="text-lg font-black text-slate-900 tracking-tight">
+                    {currentProblem.title}
+                  </h2>
+
+                  {/* Company Badges */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[11px] font-mono text-slate-400 font-bold flex items-center gap-1 mr-1">
+                      <Briefcase className="w-3 h-3 text-slate-400" />
+                      <span>Asked at:</span>
+                    </span>
+                    {currentProblem.companies.map((c) => (
+                      <span
+                        key={c}
+                        className="text-[11px] font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200"
+                      >
+                        {c}
+                      </span>
+                    ))}
                   </div>
-                );
-              })}
-            </div>
-
-            {/* Editable Textarea with Full Freedom */}
-            <textarea
-              value={code}
-              onChange={(e) => {
-                setCode(e.target.value);
-                if (diagnostic) setDiagnostic(null);
-              }}
-              onKeyDown={handleKeyDown}
-              spellCheck={false}
-              className={`flex-1 bg-transparent text-slate-100 p-4 font-mono text-xs leading-6 resize-none focus:outline-none focus:ring-0 selection:bg-cyan-900/60 overflow-y-auto whitespace-pre tab-4 ${
-                diagnostic ? 'border-l-2 border-rose-500/50' : ''
-              }`}
-              placeholder="// Write your custom C++ DSA code here..."
-            />
-          </div>
-
-          {/* VS Code Status Bar */}
-          <div className="px-4 py-1.5 bg-[#121215] border-t border-slate-800 flex items-center justify-between text-[11px] font-mono select-none">
-            <div className="flex items-center gap-3 text-slate-400">
-              <span className="text-cyan-400 font-bold">main.cpp</span>
-              <span>UTF-8</span>
-              <span>g++ (GCC 16.1.0 C++20 ISO Standard)</span>
-            </div>
-            <div className="flex items-center gap-3">
-              {isCompiling ? (
-                <span className="text-amber-400 font-bold flex items-center gap-1.5">
-                  <Loader2 className="w-3 h-3 animate-spin text-amber-400" />
-                  <span>Compiling via g++ 16.1.0...</span>
-                </span>
-              ) : diagnostic ? (
-                <span className="text-rose-400 font-bold flex items-center gap-1">
-                  <span>❌</span>
-                  <span>{diagnostic.errorType} on Line {diagnostic.line}</span>
-                </span>
-              ) : compilerStatus.executionTimeMs !== undefined ? (
-                <span className="text-emerald-400 font-bold flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                  <span>GCC Exit: 0 &bull; {compilerStatus.executionTimeMs}ms execution &bull; Ready</span>
-                </span>
-              ) : (
-                <span className="text-emerald-400 font-bold">&bull; 0 Errors &bull; Ready</span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* -----------------------------------------------------------------
-            RIGHT PANE: LIVE PER-ITERATION DYNAMIC VISUALIZER (6 COLS)
-            ----------------------------------------------------------------- */}
-        <div className="lg:col-span-6 space-y-5">
-
-          {/* DIAGNOSTIC COMPILATION ERROR ALERT (IF ERROR OCCURS) */}
-          {diagnostic && (
-            <div className="p-5 rounded-3xl bg-rose-50 border-2 border-rose-400 shadow-md space-y-3 animate-in zoom-in-95 duration-200">
-              <div className="flex items-center justify-between border-b border-rose-200 pb-2.5">
-                <div className="flex items-center gap-2 text-rose-950 font-black text-sm">
-                  <ShieldAlert className="w-5 h-5 text-rose-600 flex-shrink-0" />
-                  <span>{diagnostic.errorType}: Line {diagnostic.line}</span>
                 </div>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-rose-100 text-rose-800 border border-rose-300">
-                  Compilation Halted
-                </span>
-              </div>
 
-              <div className="space-y-1">
-                <span className="text-xs font-mono font-bold text-rose-900 block">
-                  Error Message:
-                </span>
-                <p className="text-xs font-mono bg-white p-2.5 rounded-xl border border-rose-200 text-rose-950 font-bold">
-                  main.cpp:{diagnostic.line}: {diagnostic.message}
-                </p>
-              </div>
+                {/* Real-World Engineering Scenario Callout */}
+                <div className="p-3.5 rounded-2xl bg-cyan-50/70 border border-cyan-200 text-cyan-950 space-y-1">
+                  <div className="flex items-center gap-1.5 font-bold font-mono text-cyan-900 text-[11px] uppercase tracking-wider">
+                    <Zap className="w-3.5 h-3.5 text-cyan-700" />
+                    <span>Real-World Placement Scenario</span>
+                  </div>
+                  <p className="text-xs text-cyan-900 font-medium leading-normal">
+                    {currentProblem.scenario}
+                  </p>
+                </div>
 
-              <div className="p-3 bg-white rounded-xl border border-rose-200 space-y-1">
-                <span className="text-[11px] font-mono font-black text-rose-900 flex items-center gap-1.5">
-                  <Zap className="w-3.5 h-3.5 text-amber-500" />
-                  <span>DoubtTrace Diagnostic Finding &amp; Fix:</span>
-                </span>
-                <p className="text-xs text-rose-950 font-medium leading-relaxed">
-                  {diagnostic.doubtTraceTip}
-                </p>
-              </div>
-            </div>
-          )}
+                {/* Formal Problem Statement */}
+                <div className="space-y-1.5">
+                  <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-500">
+                    Problem Statement
+                  </h3>
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 font-mono text-xs text-slate-800 leading-relaxed whitespace-pre-line">
+                    {currentProblem.problemStatement}
+                  </div>
+                </div>
 
-          {/* Stepper Control Card */}
-          <div className="bg-white rounded-3xl border-2 border-slate-200 shadow-sm p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <Cpu className="w-4 h-4 text-cyan-600" />
-                <span className="text-xs font-mono font-black text-slate-900 uppercase">
-                  Iteration Stepper: Step {activeStep.stepNumber} of {steps.length}
-                </span>
-              </div>
-              <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${
-                diagnostic
-                  ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                  : 'bg-cyan-50 text-cyan-800 border border-cyan-200'
-              }`}>
-                {diagnostic ? 'Error Paused' : `${activeStep.structureType} Engine`}
-              </span>
-            </div>
+                {/* Input / Output Format */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono">
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                    <span className="text-[10px] text-slate-500 uppercase font-black block mb-1">
+                      Input Format
+                    </span>
+                    <span className="text-slate-800">{currentProblem.inputFormat}</span>
+                  </div>
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                    <span className="text-[10px] text-slate-500 uppercase font-black block mb-1">
+                      Output Format
+                    </span>
+                    <span className="text-slate-800">{currentProblem.outputFormat}</span>
+                  </div>
+                </div>
 
-            {/* Step Slider */}
-            <div className="flex items-center gap-3">
-              <input
-                type="range"
-                min={0}
-                max={Math.max(0, steps.length - 1)}
-                value={currentStepIdx}
-                disabled={Boolean(diagnostic)}
-                onChange={(e) => {
-                  setIsPlaying(false);
-                  setCurrentStepIdx(Number(e.target.value));
-                }}
-                className="w-full accent-cyan-600 cursor-pointer h-2 bg-slate-200 rounded-lg disabled:opacity-40"
-              />
-            </div>
-
-            {/* Stepper Buttons & Speed Selector */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={handleFirst}
-                  disabled={currentStepIdx === 0 || Boolean(diagnostic)}
-                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700 text-xs font-mono font-bold transition-colors cursor-pointer"
-                  title="First step"
-                >
-                  <SkipBack className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={handlePrev}
-                  disabled={currentStepIdx === 0 || Boolean(diagnostic)}
-                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700 text-xs font-mono font-bold transition-colors cursor-pointer"
-                  title="Previous iteration"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={() => setIsPlaying(!isPlaying)}
-                  disabled={Boolean(diagnostic)}
-                  className="px-3.5 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 disabled:opacity-30 text-white text-xs font-mono font-bold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-                >
-                  {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  <span>{isPlaying ? 'Pause' : 'Auto Play'}</span>
-                </button>
-                <button
-                  onClick={handleNext}
-                  disabled={currentStepIdx === steps.length - 1 || Boolean(diagnostic)}
-                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700 text-xs font-mono font-bold transition-colors cursor-pointer"
-                  title="Next iteration"
-                >
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={handleLast}
-                  disabled={currentStepIdx === steps.length - 1 || Boolean(diagnostic)}
-                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700 text-xs font-mono font-bold transition-colors cursor-pointer"
-                  title="Last step"
-                >
-                  <SkipForward className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="flex items-center gap-1.5 text-xs font-mono text-slate-500 font-bold">
-                <span>Speed:</span>
-                <select
-                  value={playbackSpeed}
-                  onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
-                  className="bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 text-slate-800 text-xs font-bold cursor-pointer"
-                >
-                  <option value={1500}>0.7x Slow</option>
-                  <option value={1000}>1.0x Normal</option>
-                  <option value={500}>2.0x Fast</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {/* DYNAMIC VISUALIZATION STAGE (ADAPTS TO CODE!) */}
-          <div className="lightning-border-emerald p-[2px] rounded-3xl shadow-md">
-            <div className="lightning-inner p-6 rounded-[22px] space-y-4 bg-white min-h-[300px] flex flex-col justify-between">
-
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <span className="text-xs font-mono font-black uppercase text-emerald-800 flex items-center gap-1.5">
-                  <Layers className="w-4 h-4 text-emerald-600" />
-                  <span>
-                    {activeStep.structureType === 'array' && '2D Dynamic Array Memory Stage'}
-                    {activeStep.structureType === 'linked_list' && 'Linked List Node Pointer Graph'}
-                    {activeStep.structureType === 'stack' && 'Stack LIFO Vertical Container'}
-                    {activeStep.structureType === 'queue' && 'Queue FIFO Buffer Pipeline'}
-                    {activeStep.structureType === 'basic' && 'C++ State & Execution Register'}
+                {/* Constraints */}
+                <div className="space-y-1">
+                  <span className="text-[10px] font-mono font-bold uppercase text-slate-500 block">
+                    Constraints
                   </span>
-                </span>
-                <span className="text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                  Live Visualizer
-                </span>
-              </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {currentProblem.constraints.map((cn, i) => (
+                      <span
+                        key={i}
+                        className="text-[11px] font-mono text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200"
+                      >
+                        {cn}
+                      </span>
+                    ))}
+                  </div>
+                </div>
 
-              {/* 1. ARRAY VISUALIZER */}
-              {activeStep.structureType === 'array' && activeStep.arrayState && (
-                <div className="py-6 flex items-center justify-center overflow-x-auto gap-2.5">
-                  {activeStep.arrayState.elements.map((elemVal, idx) => {
-                    const isHighlighted = activeStep.arrayState?.activeIndices.includes(idx);
-                    const pointerKey = Object.keys(activeStep.arrayState?.pointerLabels || {}).find(
-                      (k) => activeStep.arrayState?.pointerLabels[k] === idx
-                    );
+                {/* Public Sample Test Cases */}
+                <div className="space-y-2 pt-1">
+                  <span className="text-[10px] font-mono font-bold uppercase text-slate-500 block">
+                    Sample Test Cases
+                  </span>
+                  {currentProblem.testCases.filter((tc) => tc.isPublic).map((tc, idx) => (
+                    <div key={idx} className="p-3 bg-slate-900 rounded-xl font-mono text-xs text-slate-200 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] text-slate-400 border-b border-slate-800 pb-1">
+                        <span>Sample #{idx + 1}</span>
+                        {tc.explanation && <span className="text-cyan-400 text-[10px]">{tc.explanation}</span>}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-[11px]">
+                        <div>
+                          <span className="text-slate-500 block text-[10px]">Input:</span>
+                          <span className="text-emerald-400 whitespace-pre">{tc.input}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 block text-[10px]">Expected Output:</span>
+                          <span className="text-cyan-300 whitespace-pre">{tc.expectedOutput}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
 
+                {/* Common Misconceptions Warning */}
+                {currentProblem.commonMisconceptions.length > 0 && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 space-y-1">
+                    <div className="flex items-center gap-1.5 font-bold font-mono text-amber-900 text-[11px]">
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Interview Traps &amp; Common Pitfalls:</span>
+                    </div>
+                    <ul className="list-disc pl-4 space-y-0.5 text-xs">
+                      {currentProblem.commonMisconceptions.map((m, i) => (
+                        <li key={i}>{m}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </>
+            )}
+
+            {leftPanelTab === 'hints' && (
+              <div className="space-y-4">
+                <div className="space-y-1">
+                  <h3 className="font-bold text-slate-900 text-sm">Progressive Algorithmic Hints</h3>
+                  <p className="text-slate-500 text-xs">
+                    Try solving without hints first to build interview intuition. Reveal one hint at a time.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  {currentProblem.hints.map((h, i) => {
+                    const isUnlocked = i < unlockedHintsCount;
                     return (
-                      <div key={idx} className="flex flex-col items-center gap-1.5">
-                        <div className="h-6 flex items-center justify-center">
-                          {pointerKey && (
-                            <span className="text-xs font-mono font-black text-emerald-600 animate-bounce">
-                              &darr; {pointerKey}
-                            </span>
+                      <div
+                        key={i}
+                        className={`p-3.5 rounded-2xl border transition-all ${isUnlocked
+                            ? 'bg-amber-50/70 border-amber-200 text-amber-950'
+                            : 'bg-slate-50 border-slate-200 text-slate-400'
+                          }`}
+                      >
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-mono font-bold text-xs">Hint #{i + 1}</span>
+                          {!isUnlocked && (
+                            <button
+                              onClick={() => setUnlockedHintsCount(i + 1)}
+                              className="text-[11px] font-bold text-amber-700 bg-amber-100 hover:bg-amber-200 px-2.5 py-0.5 rounded cursor-pointer"
+                            >
+                              Unlock Hint
+                            </button>
                           )}
                         </div>
-
-                        <div
-                          className={`w-14 h-14 rounded-2xl flex items-center justify-center font-mono font-black text-sm transition-all duration-300 shadow-xs ${
-                            isHighlighted
-                              ? activeStep.arrayState?.status === 'match'
-                                ? 'bg-emerald-500 text-white scale-110 shadow-md ring-2 ring-emerald-300'
-                                : 'bg-amber-400 text-amber-950 scale-105 shadow-md ring-2 ring-amber-300'
-                              : 'bg-white border-2 border-slate-300 text-slate-900'
-                          }`}
-                        >
-                          {elemVal}
-                        </div>
-
-                        <span className="text-[10px] font-mono font-bold text-slate-400">
-                          [{idx}]
-                        </span>
+                        {isUnlocked ? (
+                          <p className="text-xs font-mono text-slate-800 leading-normal">{h}</p>
+                        ) : (
+                          <span className="text-xs italic text-slate-400">Click unlock to reveal this hint.</span>
+                        )}
                       </div>
                     );
                   })}
                 </div>
-              )}
-
-              {/* 2. LINKED LIST VISUALIZER */}
-              {activeStep.structureType === 'linked_list' && activeStep.linkedListState && (
-                <div className="py-6 flex items-center justify-center overflow-x-auto gap-3">
-                  {activeStep.linkedListState.nodes.map((node, nIdx) => {
-                    const isHead = activeStep.linkedListState?.headPointer === node.id;
-                    const isCurr = activeStep.linkedListState?.currPointer === node.id;
-
-                    return (
-                      <React.Fragment key={node.id}>
-                        <div className="flex flex-col items-center gap-1.5">
-                          <div className="h-5 flex items-center gap-1">
-                            {isHead && (
-                              <span className="text-[10px] font-mono font-black text-cyan-600 bg-cyan-50 px-1.5 py-0.5 rounded border border-cyan-200">
-                                head
-                              </span>
-                            )}
-                            {isCurr && (
-                              <span className="text-[10px] font-mono font-black text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 animate-pulse">
-                                curr
-                              </span>
-                            )}
-                          </div>
-
-                          <div
-                            className={`p-3 rounded-2xl border-2 font-mono flex items-center gap-2.5 transition-all shadow-sm ${
-                              isCurr
-                                ? 'border-emerald-500 bg-emerald-50/60 ring-2 ring-emerald-300'
-                                : 'border-slate-300 bg-white'
-                            }`}
-                          >
-                            <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center font-black text-sm">
-                              {node.data}
-                            </div>
-                            <div className="text-[10px] font-bold text-slate-400 border-l border-slate-200 pl-2">
-                              <div>{node.address}</div>
-                              <div className="text-cyan-600">next &rarr;</div>
-                            </div>
-                          </div>
-                        </div>
-
-                        {nIdx < (activeStep.linkedListState?.nodes.length || 0) - 1 ? (
-                          <div className="text-cyan-600 font-black text-lg pt-5">&rarr;</div>
-                        ) : (
-                          <div className="text-slate-400 font-mono text-xs pt-5">&rarr; nullptr</div>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* 3. STACK VISUALIZER (LIFO) */}
-              {activeStep.structureType === 'stack' && activeStep.stackState && (
-                <div className="py-4 flex flex-col items-center justify-center">
-                  <div className="w-56 border-2 border-dashed border-slate-300 border-t-0 p-3 rounded-b-2xl bg-slate-50 min-h-[160px] flex flex-col-reverse gap-2">
-                    {activeStep.stackState.elements.length === 0 ? (
-                      <span className="text-xs font-mono text-slate-400 text-center m-auto">
-                        &lt;Stack is empty&gt;
-                      </span>
-                    ) : (
-                      activeStep.stackState.elements.map((item, sIdx) => {
-                        const isTop = sIdx === (activeStep.stackState?.elements.length || 0) - 1;
-                        return (
-                          <div
-                            key={sIdx}
-                            className={`py-2 px-3 rounded-xl font-mono text-xs font-black flex items-center justify-between transition-all ${
-                              isTop
-                                ? 'bg-cyan-500 text-white shadow-md ring-2 ring-cyan-300 animate-in zoom-in-95'
-                                : 'bg-white border border-slate-200 text-slate-800'
-                            }`}
-                          >
-                            <span>Element {item}</span>
-                            {isTop && (
-                              <span className="text-[10px] bg-cyan-700 px-1.5 py-0.5 rounded text-white">
-                                TOP
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                  <span className="text-[10px] font-mono text-slate-400 mt-2 font-bold">
-                    Stack Base (LIFO: Last-In, First-Out)
-                  </span>
-                </div>
-              )}
-
-              {/* 4. QUEUE VISUALIZER (FIFO) */}
-              {activeStep.structureType === 'queue' && activeStep.queueState && (
-                <div className="py-6 flex flex-col items-center justify-center">
-                  <div className="flex items-center gap-2 overflow-x-auto p-3 rounded-2xl bg-slate-50 border-2 border-slate-200 min-w-[280px]">
-                    <span className="text-[10px] font-mono font-black text-rose-600 bg-rose-50 px-2 py-1 rounded border border-rose-200 flex-shrink-0">
-                      FRONT &rarr;
-                    </span>
-
-                    {activeStep.queueState.elements.length === 0 ? (
-                      <span className="text-xs font-mono text-slate-400 italic">
-                        Queue is empty
-                      </span>
-                    ) : (
-                      activeStep.queueState.elements.map((item, qIdx) => (
-                        <div
-                          key={qIdx}
-                          className="w-12 h-12 rounded-xl bg-white border-2 border-cyan-400 shadow-xs flex items-center justify-center font-mono font-black text-sm text-cyan-950 flex-shrink-0"
-                        >
-                          {item}
-                        </div>
-                      ))
-                    )}
-
-                    <span className="text-[10px] font-mono font-black text-emerald-600 bg-emerald-50 px-2 py-1 rounded border border-emerald-200 flex-shrink-0">
-                      &larr; REAR
-                    </span>
-                  </div>
-                  <span className="text-[10px] font-mono text-slate-400 mt-2 font-bold">
-                    Queue Buffer (FIFO: First-In, First-Out)
-                  </span>
-                </div>
-              )}
-
-              {/* 5. BASIC CODE VISUALIZER */}
-              {activeStep.structureType === 'basic' && (
-                <div className="py-6 flex flex-col items-center justify-center space-y-2 text-center">
-                  <div className="w-12 h-12 rounded-2xl bg-cyan-50 border border-cyan-200 flex items-center justify-center text-cyan-600">
-                    <Zap className="w-6 h-6" />
-                  </div>
-                  <h4 className="text-sm font-black text-slate-900">
-                    Active C++ Execution State
-                  </h4>
-                  <p className="text-xs text-slate-600 max-w-sm">
-                    Tracing variables and memory registers. Inspect the Variables Table below for live values.
-                  </p>
-                </div>
-              )}
-
-              {/* Step Explanation Banner */}
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-2.5 text-xs">
-                <Sparkles className="w-4 h-4 text-cyan-600 flex-shrink-0 mt-0.5" />
-                <p className="font-bold text-slate-900 leading-relaxed">
-                  {activeStep.explanation}
-                </p>
-              </div>
-
-            </div>
-          </div>
-
-          {/* LOCAL VARIABLES & STACK MEMORY TABLE */}
-          <div className="bg-white rounded-3xl border-2 border-slate-200 shadow-sm p-4 space-y-3">
-            <div className="flex items-center justify-between text-xs font-mono font-bold text-slate-500 border-b border-slate-100 pb-2">
-              <span className="flex items-center gap-1.5 text-slate-800 font-black">
-                <Cpu className="w-3.5 h-3.5 text-cyan-600" />
-                <span>Stack Frame &amp; Local Variables</span>
-              </span>
-              <span className="text-[10px] text-slate-400">RAM 0x7ffd</span>
-            </div>
-
-            {activeStep.stackFrames[0]?.variables.length === 0 ? (
-              <span className="text-xs font-mono text-slate-400 italic block py-2">
-                No active local variables initialized yet.
-              </span>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left font-mono text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-[10px] text-slate-400 uppercase">
-                      <th className="pb-1.5 font-bold">Identifier</th>
-                      <th className="pb-1.5 font-bold">Type</th>
-                      <th className="pb-1.5 font-bold">Current Value</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {activeStep.stackFrames[0]?.variables.map((v, vIdx) => (
-                      <tr key={vIdx} className="hover:bg-slate-50">
-                        <td className="py-1.5 font-black text-slate-900">{v.name}</td>
-                        <td className="py-1.5 text-slate-500">{v.type}</td>
-                        <td className="py-1.5 font-bold text-cyan-700">
-                          {Array.isArray(v.value) ? `[${v.value.join(', ')}]` : String(v.value)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
               </div>
             )}
           </div>
+        </div>
 
-          {/* REAL TERMINAL STDOUT CONSOLE */}
-          <div className="bg-[#121215] rounded-3xl border-2 border-slate-800 shadow-md p-4 space-y-2">
-            <div className="flex items-center justify-between text-xs font-mono text-slate-400 border-b border-slate-800 pb-2">
-              <span className="flex items-center gap-1.5 text-slate-300 font-bold">
-                <Terminal className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Terminal Output (stdout / stderr)</span>
-              </span>
-              <span className="text-[10px] font-mono font-bold">
-                {isCompiling ? (
-                  <span className="text-amber-400 flex items-center gap-1">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    <span>Compiling via g++...</span>
-                  </span>
-                ) : diagnostic ? (
-                  <span className="text-rose-400">🔴 GCC Compilation Error</span>
-                ) : compilerStatus.executionTimeMs !== undefined ? (
-                  <span className="text-emerald-400">
-                    🟢 g++ 16.1.0 Exit: 0 &bull; {compilerStatus.executionTimeMs}ms execution
-                  </span>
-                ) : (
-                  <span className="text-emerald-400">🟢 Live Stream Ready</span>
-                )}
-              </span>
+        {/* =================================================================
+            RIGHT COLUMN (7 COLS): VS CODE EDITOR + RESULTS / TRACER TABS
+            ================================================================= */}
+        <div className="lg:col-span-7 space-y-4">
+
+          {/* VS Code Dark Editor */}
+          <div className="bg-[#18181b] rounded-3xl border-2 border-slate-800 shadow-xl overflow-hidden flex flex-col">
+
+            {/* Editor Window Header */}
+            <div className="px-4 py-2.5 bg-[#121215] border-b border-slate-800 flex items-center justify-between text-xs font-mono select-none">
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-full bg-[#FF5F56] inline-block"></span>
+                  <span className="w-3 h-3 rounded-full bg-[#FFBD2E] inline-block"></span>
+                  <span className="w-3 h-3 rounded-full bg-[#27C93F] inline-block"></span>
+                </div>
+                <div className="flex items-center gap-2 bg-[#18181b] px-3 py-1 rounded-t-lg border-t-2 border-cyan-400 text-slate-200 font-bold text-xs">
+                  <FileCode2 className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>solution.cpp</span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 text-[11px] text-slate-400">
+                <span>{lineCount} lines</span>
+              </div>
             </div>
 
-            <div className={`p-3 bg-black/60 rounded-xl font-mono text-xs min-h-[70px] flex items-start shadow-inner whitespace-pre overflow-x-auto ${
-              diagnostic ? 'text-rose-400 font-bold' : 'text-emerald-400'
-            }`}>
-              {activeStep.stdout ? (
-                activeStep.stdout
+            {/* Action Bar (Run Tests, Trace, Reset) */}
+            <div className="px-4 py-2.5 bg-[#1f1f23] border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-mono text-slate-400">Target Complexity:</span>
+                <span className="text-[11px] font-mono text-emerald-400 font-bold bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800">
+                  {currentProblem.timeComplexity}
+                </span>
+                <span className="text-[11px] font-mono text-cyan-400 font-bold bg-cyan-950/60 px-2 py-0.5 rounded border border-cyan-800">
+                  {currentProblem.spaceComplexity}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {/* Run Code (Selected Testcase / Custom Input) */}
+                <button
+                  onClick={handleRunCode}
+                  disabled={isExecuting}
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:bg-slate-800/50 text-slate-100 font-mono font-bold text-xs flex items-center gap-1.5 border border-slate-700 shadow-sm transition-all cursor-pointer"
+                  title="Run code with active testcase or custom input (Ctrl+Enter)"
+                >
+                  {isExecuting && !execResult?.isSubmission ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+                      <span>Running (GCC)...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5 text-cyan-400 fill-current" />
+                      <span>Run Code</span>
+                    </>
+                  )}
+                </button>
+
+                {/* Submit All / Run Tests Button */}
+                <button
+                  onClick={handleSubmitCode}
+                  disabled={isExecuting}
+                  className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 text-white font-mono font-black text-xs flex items-center gap-1.5 shadow-md shadow-emerald-950 transition-all cursor-pointer"
+                  title="Evaluate code against all public & hidden test cases"
+                >
+                  {isExecuting && execResult?.isSubmission ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Submitting All...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Submit</span>
+                    </>
+                  )}
+                </button>
+
+                {/* Python Tutor Visualizer Button */}
+                <button
+                  onClick={handleRunAndTrace}
+                  disabled={isExecuting}
+                  className="px-3.5 py-1.5 rounded-xl bg-cyan-950/90 hover:bg-cyan-900 disabled:opacity-50 text-cyan-200 border border-cyan-700/80 font-mono font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+                  title="Visualize memory and pointer execution step-by-step (Python Tutor style)"
+                >
+                  <Eye className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Visualize (Python Tutor)</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Code Surface */}
+            <div className="flex font-mono text-xs overflow-hidden relative min-h-[440px] bg-[#18181b]">
+              {/* Line Numbers Gutter */}
+              <div className="w-14 bg-[#141416] py-3 text-right pr-2 select-none text-slate-500 border-r border-slate-800/80 space-y-0 text-xs leading-6">
+                {Array.from({ length: Math.max(lineCount, 20) }).map((_, i) => {
+                  const lineNum = i + 1;
+                  const isExecuted = consoleTab === 'trace' && lineNum === activeStep.executedLine && !diagnostic;
+                  const isNext = consoleTab === 'trace' && lineNum === activeStep.nextLine && !diagnostic;
+                  const isErrorLine = diagnostic && diagnostic.line === lineNum;
+
+                  return (
+                    <div
+                      key={i}
+                      className={`h-6 flex items-center justify-end gap-1 ${
+                        isErrorLine
+                          ? 'text-rose-400 font-black'
+                          : isExecuted
+                          ? 'text-emerald-400 font-black'
+                          : isNext
+                          ? 'text-rose-400 font-bold'
+                          : ''
+                      }`}
+                    >
+                      {isExecuted && <span className="text-emerald-400 text-xs">➔</span>}
+                      {isNext && !isExecuted && <span className="text-rose-400 text-xs">➡</span>}
+                      <span>{lineNum}</span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Editable Textarea */}
+              <div className="flex-1 relative overflow-auto">
+                <textarea
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  spellCheck={false}
+                  className="w-full h-full min-h-[440px] p-3 pl-4 bg-transparent text-slate-100 font-mono text-xs leading-6 resize-none focus:outline-none focus:ring-0 selection:bg-cyan-900/60"
+                  style={{ tabSize: 4 }}
+                  placeholder="// Write your C++ solution here..."
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* ===============================================================
+              BOTTOM WORKSPACE: LEETCODE-STYLE CONSOLE
+              (TESTCASE | TEST RESULT | TRACEON MEMORY)
+              =============================================================== */}
+          <div className="bg-[#18181b] rounded-2xl border border-zinc-800/90 shadow-sm overflow-hidden flex flex-col">
+
+            {/* Console Tab Switcher Bar */}
+            <div className="px-4 py-2 bg-[#1f1f23] border-b border-zinc-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                {/* 1. Testcase Tab */}
+                <button
+                  onClick={() => setConsoleTab('testcase')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-all cursor-pointer ${consoleTab === 'testcase'
+                      ? 'bg-[#27272a] text-white shadow-xs'
+                      : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]/60'
+                    }`}
+                >
+                  <CheckSquare className="w-4 h-4 text-emerald-400" />
+                  <span>Testcase</span>
+                </button>
+
+                <span className="text-zinc-600 px-0.5">|</span>
+
+                {/* 2. Test Result Tab */}
+                <button
+                  onClick={() => setConsoleTab('result')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-all cursor-pointer ${consoleTab === 'result'
+                      ? 'bg-[#27272a] text-white shadow-xs'
+                      : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]/60'
+                    }`}
+                >
+                  <Terminal className="w-4 h-4 text-zinc-400" />
+                  <span>Test Result</span>
+                  {execResult && (
+                    <span
+                      className={`w-2 h-2 rounded-full ${execResult.type === 'accepted' ? 'bg-emerald-400' : 'bg-rose-400'
+                        }`}
+                    />
+                  )}
+                </button>
+
+                <span className="text-zinc-600 px-0.5">|</span>
+
+                {/* 3. TraceON Memory Visualizer Tab */}
+                <button
+                  onClick={handleRunAndTrace}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-all cursor-pointer ${
+                    consoleTab === 'trace'
+                      ? 'bg-[#27272a] text-white shadow-xs'
+                      : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]/60'
+                  }`}
+                >
+                  <Cpu className="w-4 h-4 text-cyan-400" />
+                  <span>Python Tutor (C++)</span>
+                </button>
+              </div>
+
+              {/* Right Side: Host Compiler or Trace Controls */}
+              {consoleTab === 'trace' ? (
+                <div className="flex items-center gap-2 text-xs font-mono text-zinc-300">
+                  <span className="text-zinc-400 text-[11px]">
+                    Step {currentStepIdx + 1} of {Math.max(1, steps.length)}
+                  </span>
+                  <button
+                    onClick={() => setIsTraceFullScreen(true)}
+                    className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                    title="Expand to Full Screen Visualizer"
+                  >
+                    <span>Full Screen</span>
+                  </button>
+                </div>
               ) : (
-                <span className="text-slate-600 italic">&lt;no stdout output yet&gt;</span>
+                <div className="flex items-center gap-2 text-[11px] font-mono text-zinc-400">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span className="hidden sm:inline">Host GCC: g++ 16.1.0 C++17</span>
+                </div>
               )}
+            </div>
+
+            {/* Bottom Console Content */}
+            <div className="p-4 flex-1 bg-[#18181b]">
+
+              {/* TAB 1: TESTCASE SPECIFICATION (PUBLIC CASES & CUSTOM ADDED) */}
+              {consoleTab === 'testcase' && (
+                <div className="space-y-4">
+                  {/* Case Pill Selector with + Button (LeetCode style) */}
+                  <div className="flex items-center justify-between pb-3 border-b border-zinc-800">
+                    <div className="flex items-center gap-2 overflow-x-auto">
+                      {userTestCases.map((tc, idx) => (
+                        <div key={tc.id} className="flex items-center">
+                          <button
+                            onClick={() => setSelectedCaseIdx(idx)}
+                            className={`px-3.5 py-1.5 rounded-lg text-xs font-mono font-medium flex items-center gap-1.5 transition-all cursor-pointer ${selectedCaseIdx === idx
+                                ? 'bg-[#3f3f46] text-white shadow-xs'
+                                : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]'
+                              }`}
+                          >
+                            <span>{tc.name}</span>
+                            {tc.isCustom && (
+                              <span className="text-[10px] text-cyan-400 font-sans font-normal">(Custom)</span>
+                            )}
+                          </button>
+                          {tc.isCustom && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRemoveTestCase(idx);
+                              }}
+                              className="ml-0.5 p-1 text-zinc-500 hover:text-rose-400 rounded-md transition-colors cursor-pointer"
+                              title="Remove this testcase"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+
+                      {/* Plus Button to Add New Custom Test Case */}
+                      <button
+                        onClick={handleAddTestCase}
+                        className="px-2.5 py-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-[#27272a] text-xs font-bold transition-all cursor-pointer flex items-center justify-center"
+                        title="Add another test case"
+                      >
+                        <Plus className="w-4 h-4 text-zinc-400" />
+                      </button>
+                    </div>
+
+                    {/* Mode Toggle: Structured vs Raw stdin */}
+                    <button
+                      onClick={() => setIsRawInputMode(!isRawInputMode)}
+                      className="text-[11px] font-mono text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer px-2 py-1 rounded bg-[#27272a]/60 hover:bg-[#27272a]"
+                    >
+                      {isRawInputMode ? '⚡ Structured View' : '⚙️ Raw stdin'}
+                    </button>
+                  </div>
+
+                  {/* Selected Test Case Editor (LeetCode Parameters) */}
+                  {userTestCases[selectedCaseIdx] && (
+                    <div className="space-y-4 font-mono text-xs">
+                      {(() => {
+                        const tc = userTestCases[selectedCaseIdx];
+
+                        if (isRawInputMode) {
+                          return (
+                            <div className="space-y-1.5">
+                              <span className="text-zinc-400 text-xs font-mono font-medium block">
+                                Raw stdin (Standard Input)
+                              </span>
+                              <textarea
+                                value={tc.input}
+                                onChange={(e) => handleUpdateTestCaseInput(selectedCaseIdx, e.target.value)}
+                                rows={Math.min(6, Math.max(3, tc.input.split('\n').length + 1))}
+                                className="w-full p-3 bg-[#27272a] text-zinc-100 rounded-xl font-mono text-xs border border-zinc-700/60 focus:outline-none focus:ring-1 focus:ring-zinc-400 resize-y"
+                                placeholder="Enter input data for this test case..."
+                              />
+                            </div>
+                          );
+                        }
+
+                        const parsedFields = parseInputToParams(tc.input, currentProblem);
+
+                        return (
+                          <>
+                            {parsedFields.map((field) => (
+                              <div key={field.key} className="space-y-1.5">
+                                <label className="text-zinc-400 text-xs font-mono font-medium block">
+                                  {field.label}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={field.value}
+                                  onChange={(e) => {
+                                    const updatedInput = updateFieldInInput(
+                                      tc.input,
+                                      field.key,
+                                      e.target.value,
+                                      currentProblem
+                                    );
+                                    handleUpdateTestCaseInput(selectedCaseIdx, updatedInput);
+                                  }}
+                                  className="w-full bg-[#27272a] text-zinc-100 rounded-xl px-3.5 py-2.5 font-mono text-sm border border-transparent focus:border-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-500 transition-all"
+                                  placeholder={field.label}
+                                />
+                              </div>
+                            ))}
+
+                            {/* Expected Output Notice */}
+                            {tc.expectedOutput ? (
+                              <div className="space-y-1.5 pt-1">
+                                <span className="text-zinc-500 text-[11px] font-mono block">
+                                  Expected Output:
+                                </span>
+                                <div className="p-2.5 bg-[#27272a]/70 text-cyan-300 rounded-xl font-mono text-xs whitespace-pre overflow-x-auto border border-zinc-800/80">
+                                  {tc.expectedOutput}
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="p-3 bg-[#27272a]/50 rounded-xl border border-zinc-800 text-zinc-400 text-xs font-mono">
+                                💡 Expected output for this custom test case will be dynamically generated against the optimal C++ reference solution when you click <strong>Run Code</strong>.
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 2: LIVE TEST RESULTS (LEETCODE STYLE) */}
+              {consoleTab === 'result' && (
+                <div className="space-y-4">
+                  {/* Loading Spinner during execution */}
+                  {isExecuting && (
+                    <div className="p-8 text-center space-y-3 font-mono">
+                      <Loader2 className="w-8 h-8 animate-spin text-cyan-400 mx-auto" />
+                      <div className="text-sm font-bold text-zinc-200">
+                        {execResult?.isSubmission ? 'Evaluating all test cases on host GCC...' : 'Compiling & executing code on g++ 16.1.0...'}
+                      </div>
+                      <p className="text-xs text-zinc-500">
+                        Real C++17 process execution with piped standard streams.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Empty state (prior to first run) */}
+                  {!isExecuting && !execResult && (
+                    <div className="p-8 text-center space-y-3 font-mono bg-[#1f1f23] rounded-2xl border border-dashed border-zinc-800">
+                      <Play className="w-8 h-8 text-zinc-500 mx-auto" />
+                      <div className="text-sm font-bold text-zinc-300">
+                        You must run your code first
+                      </div>
+                      <p className="text-xs text-zinc-400 font-sans max-w-md mx-auto">
+                        Click <strong>Run Code</strong> to test against public test cases or <strong>Submit</strong> to evaluate against the complete placement benchmark.
+                      </p>
+                      <button
+                        onClick={handleRunCode}
+                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-mono font-bold text-xs rounded-xl shadow-xs cursor-pointer inline-flex items-center gap-2"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current text-white" />
+                        <span>Run Code Now</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Render Results when Available */}
+                  {!isExecuting && execResult && (
+                    <div className="space-y-4 font-mono text-xs">
+
+                      {/* STATUS BANNER */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-zinc-800">
+                        <div className="flex items-center gap-2.5">
+                          {execResult.type === 'accepted' && (
+                            <div>
+                              <h3 className="text-lg font-black text-emerald-400 font-mono">
+                                {execResult.isSubmission ? 'Accepted' : 'Accepted'}
+                              </h3>
+                              <div className="text-xs text-zinc-400 font-mono">
+                                Runtime: <strong className="text-zinc-200">{execResult.runtimeMs} ms</strong>
+                                {execResult.compilationTimeMs ? ` • Compilation: ${execResult.compilationTimeMs} ms` : ''}
+                                {' '}• All <strong className="text-emerald-400">{execResult.totalPassed} / {execResult.totalCases}</strong> testcases passed
+                              </div>
+                            </div>
+                          )}
+
+                          {execResult.type === 'wrong_answer' && (
+                            <div>
+                              <h3 className="text-lg font-black text-rose-400 font-mono">
+                                {execResult.statusText}
+                              </h3>
+                              <div className="text-xs text-zinc-400 font-mono">
+                                <strong className="text-rose-400">{execResult.totalPassed} / {execResult.totalCases}</strong> testcases passed • Runtime: {execResult.runtimeMs} ms
+                              </div>
+                            </div>
+                          )}
+
+                          {execResult.type === 'compile_error' && (
+                            <div>
+                              <h3 className="text-lg font-black text-rose-400 font-mono">
+                                Compile Error
+                              </h3>
+                              <div className="text-xs text-zinc-400 font-mono">
+                                Line {execResult.compileError?.line}, Column {execResult.compileError?.column} • g++ 16.1.0
+                              </div>
+                            </div>
+                          )}
+
+                          {execResult.type === 'runtime_error' && (
+                            <div>
+                              <h3 className="text-lg font-black text-rose-400 font-mono">
+                                Runtime Error
+                              </h3>
+                              <div className="text-xs text-zinc-400 font-mono">
+                                {execResult.runtimeError?.message || 'Execution Terminated Abnormally'}
+                              </div>
+                            </div>
+                          )}
+
+                          {execResult.type === 'time_limit_exceeded' && (
+                            <div>
+                              <h3 className="text-lg font-black text-amber-400 font-mono">
+                                Time Limit Exceeded (&gt; 3500ms)
+                              </h3>
+                              <div className="text-xs text-zinc-400 font-mono">
+                                Operational complexity exceeded allowable execution limits.
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Rerun Button */}
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={handleRunCode}
+                            className="px-3 py-1.5 rounded-lg bg-[#27272a] hover:bg-[#323238] text-zinc-200 text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                          >
+                            <Play className="w-3 h-3 fill-current text-zinc-300" />
+                            <span>Run Again</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* A. COMPILE ERROR BODY */}
+                      {execResult.type === 'compile_error' && execResult.compileError && (
+                        <div className="space-y-3">
+                          <div className="p-3.5 bg-[#121214] rounded-xl border border-rose-900/60 text-rose-300 font-mono text-xs whitespace-pre overflow-x-auto leading-relaxed">
+                            {execResult.compileError.rawDump}
+                          </div>
+                          {execResult.compileError.doubtTraceTip && (
+                            <div className="p-3 bg-amber-950/40 rounded-xl border border-amber-800 text-amber-300 text-xs font-sans">
+                              💡 <strong>Compiler Hint:</strong> {execResult.compileError.doubtTraceTip}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* B. RUNTIME ERROR BODY */}
+                      {execResult.type === 'runtime_error' && (
+                        <div className="space-y-3">
+                          <div className="p-4 bg-rose-950/80 rounded-xl border border-rose-800 text-rose-200 font-mono text-xs whitespace-pre-line leading-relaxed">
+                            {execResult.runtimeError?.message}
+                          </div>
+                          {execResult.runtimeError?.message?.includes('Unable to connect') ? (
+                            <p className="text-amber-400 text-xs font-sans">
+                              ⚡ The local compiler background service is restarting. Click <strong>Run Again</strong> to reconnect.
+                            </p>
+                          ) : (
+                            <p className="text-zinc-500 text-xs font-sans">
+                              Common causes: index out of range on vector, dereferencing a nullptr, division by zero, or infinite recursion.
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* C. TEST CASE RESULTS (ACCEPTED OR WRONG ANSWER) */}
+                      {execResult.cases.length > 0 && (
+                        <div className="space-y-3">
+                          {/* Case Selectors */}
+                          <div className="flex items-center gap-1.5 overflow-x-auto pb-2 border-b border-zinc-800">
+                            {execResult.cases.map((c, idx) => (
+                              <button
+                                key={idx}
+                                onClick={() => setExecResult({ ...execResult, selectedResultCaseIdx: idx })}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-mono font-medium flex items-center gap-1.5 transition-all cursor-pointer ${execResult.selectedResultCaseIdx === idx
+                                    ? 'bg-[#3f3f46] text-white shadow-xs'
+                                    : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]'
+                                  }`}
+                              >
+                                <span className={`w-2 h-2 rounded-full ${c.passed ? 'bg-emerald-400' : 'bg-rose-400'}`} />
+                                <span>Case {idx + 1}</span>
+                                {!c.isPublic && (
+                                  <span className="text-[10px] text-zinc-500 font-sans">(Hidden)</span>
+                                )}
+                              </button>
+                            ))}
+                          </div>
+
+                          {/* Selected Case Inspection */}
+                          {(() => {
+                            const sc = execResult.cases[execResult.selectedResultCaseIdx] || execResult.cases[0];
+                            if (!sc) return null;
+                            return (
+                              <div className="space-y-3 pt-2">
+                                <div className="flex items-center justify-between text-xs">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-bold text-zinc-200">
+                                      Case #{execResult.selectedResultCaseIdx + 1}
+                                    </span>
+                                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${sc.passed ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-rose-950 text-rose-300 border border-rose-800'
+                                      }`}>
+                                      {sc.passed ? 'Passed' : 'Failed'}
+                                    </span>
+                                    <span className="text-zinc-500 text-[10px]">
+                                      {sc.isPublic ? 'Public Case' : 'Hidden Evaluation Case'}
+                                    </span>
+                                  </div>
+                                  <span className="text-zinc-500 text-[11px]">{sc.runtimeMs} ms</span>
+                                </div>
+
+                                {!sc.isPublic ? (
+                                  <div className="p-4 bg-[#27272a]/70 border border-zinc-800 rounded-xl space-y-2.5">
+                                    <div className="flex items-center gap-2">
+                                      <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700 text-[10px] font-mono font-semibold">
+                                        🔒 HIDDEN TEST CASE
+                                      </span>
+                                      <span className="text-xs text-zinc-400">
+                                        Evaluation Suite Protected
+                                      </span>
+                                    </div>
+                                    <p className="text-xs text-zinc-400 font-sans leading-relaxed">
+                                      {sc.passed
+                                        ? 'This hidden test case was evaluated successfully by host GCC. Test input and expected output remain concealed to preserve assessment integrity.'
+                                        : 'Your solution did not match the expected result on this hidden evaluation case. Inputs and outputs are kept hidden to evaluate edge case resilience.'}
+                                    </p>
+                                    {sc.status === 'runtime_error' && (
+                                      <div className="p-3 bg-rose-950/70 border border-rose-800 rounded-lg text-rose-300 font-mono text-xs">
+                                        <div className="text-[10px] uppercase font-bold text-rose-400 mb-1">Runtime Signal / Exit:</div>
+                                        <div>{sc.actualOutput}</div>
+                                      </div>
+                                    )}
+                                    {sc.status === 'time_limit_exceeded' && (
+                                      <div className="p-3 bg-amber-950/70 border border-amber-800 rounded-lg text-amber-300 font-mono text-xs">
+                                        <div className="text-[10px] uppercase font-bold text-amber-400 mb-1">Execution Limit:</div>
+                                        <div>Time Limit Exceeded (&gt; 3500ms)</div>
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div className="space-y-3">
+                                    {/* Input */}
+                                    <div>
+                                      <span className="text-xs font-mono text-zinc-400 block mb-1">
+                                        Input
+                                      </span>
+                                      <div className="p-3 bg-[#27272a] text-zinc-200 rounded-xl font-mono text-xs whitespace-pre overflow-x-auto border border-zinc-800">
+                                        {sc.input}
+                                      </div>
+                                    </div>
+
+                                    {/* Output vs Expected */}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                      <div>
+                                        <span className="text-xs font-mono text-zinc-400 block mb-1">
+                                          Output
+                                        </span>
+                                        <div className={`p-3 rounded-xl font-mono text-xs whitespace-pre overflow-x-auto border ${sc.passed
+                                            ? 'bg-[#27272a] text-emerald-400 border-zinc-800'
+                                            : 'bg-[#27272a] text-rose-300 border-rose-900/60'
+                                          }`}>
+                                          {sc.actualOutput}
+                                        </div>
+                                      </div>
+
+                                      <div>
+                                        <span className="text-xs font-mono text-zinc-400 block mb-1">
+                                          Expected
+                                        </span>
+                                        <div className="p-3 bg-[#27272a] text-zinc-300 rounded-xl font-mono text-xs whitespace-pre overflow-x-auto border border-zinc-800">
+                                          {sc.expectedOutput}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      )}
+
+                      {/* D. CUSTOM STDIN OUTPUT */}
+                      {execResult.customOutput && (
+                        <div className="space-y-3 pt-1">
+                          <div>
+                            <span className="text-xs font-mono text-zinc-400 block mb-1">
+                              Custom Input (stdin)
+                            </span>
+                            <div className="p-3 bg-[#27272a] text-zinc-200 rounded-xl font-mono text-xs whitespace-pre overflow-x-auto border border-zinc-800">
+                              {execResult.customOutput.stdin || '<empty input>'}
+                            </div>
+                          </div>
+
+                          <div>
+                            <span className="text-xs font-mono text-zinc-400 block mb-1">
+                              Output (stdout from g++ executable)
+                            </span>
+                            {execResult.customOutput.runtimeError ? (
+                              <div className="p-3 bg-rose-950/80 text-rose-300 rounded-xl font-mono text-xs whitespace-pre overflow-x-auto border border-rose-800">
+                                {execResult.customOutput.runtimeError}
+                              </div>
+                            ) : (
+                              <div className="p-3 bg-[#27272a] text-emerald-400 rounded-xl font-mono text-xs whitespace-pre overflow-x-auto border border-zinc-800">
+                                {execResult.customOutput.stdout || '<Process exited 0 with no stdout>'}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 3: TRACEON MEMORY / PYTHON TUTOR C++ VISUALIZER */}
+              {consoleTab === 'trace' && (
+                <div className="pt-1">
+                  <PythonTutorVisualizer
+                    code={code}
+                    steps={steps}
+                    currentStepIdx={currentStepIdx}
+                    onStepChange={setCurrentStepIdx}
+                    isFullScreen={isTraceFullScreen}
+                    onToggleFullScreen={() => setIsTraceFullScreen(true)}
+                  />
+                </div>
+              )}
+
             </div>
           </div>
 
         </div>
 
       </div>
+
+      {/* ===================================================================
+          PROBLEM SELECTOR MODAL / DRAWER (60 PROBLEMS)
+          =================================================================== */}
+      {isProblemPickerOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+
+            {/* Modal Header */}
+            <div className="p-5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div className="space-y-0.5">
+                <h3 className="text-lg font-black text-slate-900 tracking-tight flex items-center gap-2">
+                  <BookOpen className="w-5 h-5 text-cyan-600" />
+                  <span>TraceON 60-Problem Placement Bank</span>
+                </h3>
+                <p className="text-xs font-mono text-slate-500">
+                  Select any problem to load its LeetCode-style specification, scenario, and C++ starter code.
+                </p>
+              </div>
+              <button
+                onClick={() => setIsProblemPickerOpen(false)}
+                className="p-1.5 rounded-xl hover:bg-slate-200 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Filter Bar */}
+            <div className="p-4 border-b border-slate-200 bg-white flex flex-wrap items-center gap-3">
+              {/* Search */}
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+                <input
+                  type="text"
+                  placeholder="Search problem title, company (e.g. Amazon), ID..."
+                  value={problemSearchQuery}
+                  onChange={(e) => setProblemSearchQuery(e.target.value)}
+                  className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                />
+              </div>
+
+              {/* Topic Filter */}
+              <div className="flex items-center gap-1 overflow-x-auto text-xs font-mono">
+                {(['All', 'Arrays', 'Strings', 'Linked Lists', 'Stacks', 'Queues & Deques'] as const).map((t) => (
+                  <button
+                    key={t}
+                    onClick={() => setTopicFilter(t)}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${topicFilter === t ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+
+              {/* Difficulty Filter */}
+              <div className="flex items-center gap-1 text-xs font-mono">
+                {(['All', 'Beginner', 'Intermediate', 'Advanced'] as const).map((d) => (
+                  <button
+                    key={d}
+                    onClick={() => setDifficultyFilter(d)}
+                    className={`px-2 py-1 rounded-lg font-bold transition-colors cursor-pointer ${difficultyFilter === d ? 'bg-cyan-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Problem List (Scrollable) */}
+            <div className="p-4 flex-1 overflow-y-auto divide-y divide-slate-100 space-y-1">
+              {filteredProblems.length === 0 ? (
+                <div className="py-12 text-center text-xs font-mono text-slate-500">
+                  No problems match the current filter or search criteria.
+                </div>
+              ) : (
+                filteredProblems.map((p) => {
+                  const isSelected = p.id === currentProblem.id;
+                  return (
+                    <div
+                      key={p.id}
+                      onClick={() => handleSelectProblem(p.id)}
+                      className={`p-3 rounded-2xl flex items-center justify-between gap-3 transition-colors cursor-pointer ${isSelected ? 'bg-cyan-50/80 border border-cyan-300' : 'hover:bg-slate-50'
+                        }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-black text-xs text-slate-900">{p.id}</span>
+                          <span className="text-xs font-bold text-slate-800">{p.title}</span>
+                          <span
+                            className={`text-[10px] font-mono font-black uppercase px-2 py-0.5 rounded ${p.difficulty === 'Beginner'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : p.difficulty === 'Intermediate'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-purple-100 text-purple-800'
+                              }`}
+                          >
+                            {p.difficulty}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-500">
+                          <span>{p.topic}</span>
+                          <span>&bull;</span>
+                          <span className="text-slate-600 font-bold">{p.pattern}</span>
+                          <span>&bull;</span>
+                          <span className="text-cyan-700 font-medium">
+                            {p.companies.slice(0, 3).join(', ')}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        {isSelected && <Check className="w-4 h-4 text-cyan-600 font-bold" />}
+                        <span className="text-xs font-mono font-bold text-slate-400 group-hover:text-slate-900">
+                          Open &rarr;
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-3 bg-slate-50 border-t border-slate-200 text-right">
+              <span className="text-xs font-mono text-slate-500">
+                Showing {filteredProblems.length} of {PLACEMENT_QUESTION_BANK.length} problems
+              </span>
+            </div>
+
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================
+          REFERENCE SOLUTION & EDITORIAL MODAL
+          =================================================================== */}
+      {showSolutionModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div className="space-y-0.5">
+                <span className="text-xs font-mono font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">
+                  Editorial &amp; Reference Solution
+                </span>
+                <h3 className="text-base font-black text-slate-900 tracking-tight">
+                  {currentProblem.id}: {currentProblem.title}
+                </h3>
+              </div>
+              <button
+                onClick={() => setShowSolutionModal(false)}
+                className="p-1.5 rounded-xl hover:bg-slate-200 text-slate-500 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 flex-1 overflow-y-auto space-y-4 font-mono text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                  <span className="text-[10px] text-slate-400 uppercase font-black block">Time Complexity</span>
+                  <span className="text-sm font-bold text-emerald-700">{currentProblem.timeComplexity}</span>
+                </div>
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                  <span className="text-[10px] text-slate-400 uppercase font-black block">Auxiliary Space</span>
+                  <span className="text-sm font-bold text-cyan-700">{currentProblem.spaceComplexity}</span>
+                </div>
+              </div>
+
+              <div>
+                <span className="text-xs font-bold text-slate-700 block mb-1">C++17 Reference Implementation:</span>
+                <pre className="p-4 bg-slate-900 rounded-2xl text-slate-100 overflow-x-auto text-xs leading-5">
+                  {currentProblem.referenceSolution}
+                </pre>
+              </div>
+
+              <div className="text-right pt-2">
+                <button
+                  onClick={() => {
+                    setCode(currentProblem.referenceSolution);
+                    setShowSolutionModal(false);
+                  }}
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold cursor-pointer transition-colors"
+                >
+                  Load Solution into Editor
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================
+          FULL-SCREEN PYTHON TUTOR VISUALIZER MODAL
+          =================================================================== */}
+      {isTraceFullScreen && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 md:p-6 animate-in fade-in duration-150">
+          <div className="w-full max-w-7xl max-h-[95vh] flex flex-col bg-white rounded-3xl overflow-hidden shadow-2xl border border-slate-300">
+            <PythonTutorVisualizer
+              code={code}
+              steps={steps}
+              currentStepIdx={currentStepIdx}
+              onStepChange={setCurrentStepIdx}
+              isFullScreen={true}
+              onToggleFullScreen={() => setIsTraceFullScreen(false)}
+            />
+          </div>
+        </div>
+      )}
 
     </div>
   );

@@ -6,7 +6,6 @@ import {
   Bookmark,
   Network,
   Terminal,
-  RotateCcw,
   Settings,
   ArrowRight,
   Sparkles
@@ -81,6 +80,21 @@ export const BlankPagePlaceholder: React.FC<BlankPagePlaceholderProps> = ({
             'Mastery Highlighting: Glows green for mastered nodes, amber for review'
           ]
         };
+      case 'problemset':
+        return {
+          num: '05',
+          title: 'DSA Placement Problemset',
+          tagline: '60 Master Placement DSA Challenges',
+          desc: 'LeetCode-style structured problem catalog covering Arrays, Strings, Linked Lists, Stacks, and Queues with company tags and native host GCC evaluation.',
+          icon: Terminal,
+          accent: 'cyan',
+          subsections: [
+            '60 Curated Placement Challenges: 24 Easy, 24 Medium, 12 Hard',
+            'Company-Tagged: Amazon, Google, Microsoft, TCS Digital, Uber, Netflix',
+            'Authentic Execution: Evaluated by MSYS2 g++ 16.1.0 engine',
+            'Progress Tracking: Solved status, complexity analysis, and Elo metrics'
+          ]
+        };
       case 'coding-lab':
         return {
           num: '06',
@@ -94,19 +108,6 @@ export const BlankPagePlaceholder: React.FC<BlankPagePlaceholderProps> = ({
             'Coding Practice: Easy, Medium, Hard problems with compiler feedback',
             'DSA Visualizer: Step-by-step memory pointer animation in 3D',
             'Interactive Debugger: Variable watch, call stack, and memory inspect'
-          ]
-        };
-      case 'revision-centre':
-        return {
-          num: '07',
-          title: 'Revision Centre',
-          tagline: 'Spaced Repetition & Retention Engine',
-          desc: 'Reinforces long-term memory. Re-tests weak concepts at calculated intervals (4 days, 7 days) to ensure knowledge sticks permanently.',
-          icon: RotateCcw,
-          accent: 'emerald',
-          subsections: [
-            'Due Concepts Queue: Concepts ready for periodic spaced review',
-            'Retention Drills: Fresh challenge questions targeting past mistakes'
           ]
         };
       case 'profile-settings':

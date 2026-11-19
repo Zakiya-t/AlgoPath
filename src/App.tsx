@@ -14,6 +14,8 @@ import { EvaluationView } from './components/EvaluationView';
 import { MySpaceView } from './components/MySpaceView';
 import { ConceptMapsView } from './components/ConceptMapsView';
 import { CodingLabView } from './components/CodingLabView';
+import { VisualizerPageView } from './components/VisualizerPageView';
+import { ProblemCatalogView } from './components/ProblemCatalogView';
 import { BlankPagePlaceholder } from './components/BlankPagePlaceholder';
 import {
   AuthMode,
@@ -99,6 +101,20 @@ const AppContent: React.FC = () => {
   const [dashboardData, setDashboardData] = useState<StudentDashboardData | null>(null);
   const [evaluationTopic, setEvaluationTopic] = useState<string>('F01');
   const [activeNoteId, setActiveNoteId] = useState<string>('F01');
+  const [activeProblemId, setActiveProblemId] = useState<string>('ARR-001');
+  const [visualizerCode, setVisualizerCode] = useState<string>('');
+  const [visualizerInput, setVisualizerInput] = useState<string>('');
+
+  const handleOpenProblem = (problemId: string) => {
+    setActiveProblemId(problemId);
+    setCurrentTab('coding-lab');
+  };
+
+  const handleOpenVisualizer = (code: string, input: string) => {
+    setVisualizerCode(code);
+    setVisualizerInput(input);
+    setCurrentTab('visualizer');
+  };
 
   // Load saved profile on initial render
   useEffect(() => {
@@ -284,20 +300,40 @@ const AppContent: React.FC = () => {
             />
           )}
 
+          {currentTab === 'problemset' && (
+            <ProblemCatalogView
+              onSelectProblem={handleOpenProblem}
+              onNavigateTab={handleSelectTab}
+            />
+          )}
+
           {currentTab === 'coding-lab' && (
             <CodingLabView
+              initialProblemId={activeProblemId}
               onNavigateToNote={handleNavigateToNote}
               onNavigateTab={handleSelectTab}
+              onOpenVisualizer={handleOpenVisualizer}
               onRecordCodingRun={handleRecordCodingLab}
             />
           )}
 
+          {currentTab === 'visualizer' && (
+            <VisualizerPageView
+              initialCode={visualizerCode}
+              initialInput={visualizerInput}
+              problemId={activeProblemId}
+              onNavigateTab={handleSelectTab}
+            />
+          )}
+
           {currentTab !== 'dashboard' &&
+            currentTab !== 'problemset' &&
             currentTab !== 'learning-path' &&
             currentTab !== 'evaluation' &&
             currentTab !== 'my-space' &&
             currentTab !== 'concept-maps' &&
-            currentTab !== 'coding-lab' && (
+            currentTab !== 'coding-lab' &&
+            currentTab !== 'visualizer' && (
               <BlankPagePlaceholder
                 tab={currentTab}
                 onGoToDashboard={() => handleSelectTab('dashboard')}

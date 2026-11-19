@@ -6,12 +6,13 @@
 
 export type NavigationTab = 
   | 'dashboard'
+  | 'problemset'
   | 'learning-path'
   | 'evaluation'
   | 'my-space'
   | 'concept-maps'
   | 'coding-lab'
-  | 'revision-centre'
+  | 'visualizer'
   | 'profile-settings';
 
 export type AuthMode = 'signin' | 'signup' | null;

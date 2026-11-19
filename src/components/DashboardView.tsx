@@ -1260,11 +1260,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold">
-                <span className="bg-cyan-50 text-cyan-800 px-2 py-0.5 rounded border border-cyan-200">
-                  Judge0 Verified
+                <span className="bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded border border-emerald-200">
+                  Host GCC Verified
                 </span>
                 <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">
-                  Clang C++20
+                  g++ 16.1.0 C++17
                 </span>
               </div>
             </div>
@@ -1429,7 +1429,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
               <span className="text-[10px] font-mono text-slate-500 font-semibold">
-                Execution tested via C++20 Clang compiler
+                Execution tested via Native g++ 16.1.0 Engine
               </span>
             </div>
 

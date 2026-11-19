@@ -7,11 +7,12 @@ import {
   Bookmark,
   Network,
   Terminal,
-  RotateCcw,
   Settings,
   LogOut,
   GitMerge,
-  X
+  X,
+  Code2,
+  Cpu
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -74,7 +75,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       tag: 'Graph'
     },
 
-    // Coding Lab
+    // Coding Space & Placement Bank
+    {
+      id: 'problemset',
+      label: 'DSA Problemset',
+      icon: Code2,
+      section: 'coding',
+      tag: '60 Qs'
+    },
     {
       id: 'coding-lab',
       label: 'Coding Lab',
@@ -82,15 +90,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
       section: 'coding',
       tag: 'C++ IDE'
     },
+    {
+      id: 'visualizer',
+      label: 'C++ Visualizer',
+      icon: Cpu,
+      section: 'coding',
+      tag: 'Python Tutor'
+    },
 
     // System
-    {
-      id: 'revision-centre',
-      label: 'Revision Centre',
-      icon: RotateCcw,
-      section: 'system',
-      tag: 'Spaced'
-    },
     {
       id: 'profile-settings',
       label: 'Profile & Settings',

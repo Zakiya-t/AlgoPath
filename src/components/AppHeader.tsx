@@ -8,12 +8,13 @@ import {
   Terminal,
   Bookmark,
   Network,
-  RotateCcw,
   Settings,
   Flame,
   Sparkles,
   LogOut,
-  ChevronDown
+  ChevronDown,
+  Code2,
+  Cpu
 } from 'lucide-react';
 
 interface AppHeaderProps {
@@ -57,12 +58,13 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
 
   const metaMap: Record<NavigationTab, { label: string; icon: any }> = {
     'dashboard': { label: 'My Dashboard', icon: LayoutDashboard },
+    'problemset': { label: 'DSA Problemset (60 Qs)', icon: Code2 },
     'learning-path': { label: 'Learning Path', icon: BookOpen },
     'evaluation': { label: 'Evaluation', icon: CheckSquare },
     'coding-lab': { label: 'Coding Lab', icon: Terminal },
+    'visualizer': { label: 'C++ Visualizer (Python Tutor)', icon: Cpu },
     'my-space': { label: 'My Space', icon: Bookmark },
     'concept-maps': { label: 'Concept Maps', icon: Network },
-    'revision-centre': { label: 'Revision Centre', icon: RotateCcw },
     'profile-settings': { label: 'Profile & Settings', icon: Settings }
   };
 

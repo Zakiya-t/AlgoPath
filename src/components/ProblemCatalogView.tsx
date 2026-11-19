@@ -1,0 +1,635 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  CheckCircle2,
+  Circle,
+  Search,
+  ChevronRight,
+  Shuffle,
+  Terminal,
+  Sparkles,
+  X
+} from 'lucide-react';
+import {
+  PLACEMENT_QUESTION_BANK,
+  PlacementProblem
+} from '../data/placementQuestionBank';
+import { NavigationTab } from '../types';
+
+interface ProblemCatalogViewProps {
+  onSelectProblem: (problemId: string) => void;
+  onNavigateTab: (tab: NavigationTab) => void;
+}
+
+export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
+  onSelectProblem,
+  onNavigateTab
+}) => {
+  // Search & Filter State
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedTopic, setSelectedTopic] = useState<string>('All');
+  const [selectedDifficulty, setSelectedDifficulty] = useState<string>('All');
+  const [selectedStatus, setSelectedStatus] = useState<'All' | 'Solved' | 'Todo'>('All');
+  const [selectedCompany, setSelectedCompany] = useState<string>('All');
+
+  // Track solved problem IDs from localStorage
+  const [solvedProblemIds, setSolvedProblemIds] = useState<string[]>([]);
+  const [previewProblem, setPreviewProblem] = useState<PlacementProblem | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('traceon_solved_problem_ids');
+      if (saved) {
+        setSolvedProblemIds(JSON.parse(saved));
+      }
+    } catch (_) {}
+  }, []);
+
+  // Compute Unique List of Companies
+  const allCompanies = useMemo(() => {
+    const set = new Set<string>();
+    PLACEMENT_QUESTION_BANK.forEach((p) => {
+      p.companies.forEach((c) => set.add(c));
+    });
+    return Array.from(set).sort();
+  }, []);
+
+  // Compute Statistics
+  const stats = useMemo(() => {
+    const total = PLACEMENT_QUESTION_BANK.length;
+    const solvedCount = solvedProblemIds.length;
+    const easyTotal = PLACEMENT_QUESTION_BANK.filter((p) => p.difficulty === 'Beginner').length;
+    const easySolved = PLACEMENT_QUESTION_BANK.filter(
+      (p) => p.difficulty === 'Beginner' && solvedProblemIds.includes(p.id)
+    ).length;
+    const medTotal = PLACEMENT_QUESTION_BANK.filter((p) => p.difficulty === 'Intermediate').length;
+    const medSolved = PLACEMENT_QUESTION_BANK.filter(
+      (p) => p.difficulty === 'Intermediate' && solvedProblemIds.includes(p.id)
+    ).length;
+    const hardTotal = PLACEMENT_QUESTION_BANK.filter((p) => p.difficulty === 'Advanced').length;
+    const hardSolved = PLACEMENT_QUESTION_BANK.filter(
+      (p) => p.difficulty === 'Advanced' && solvedProblemIds.includes(p.id)
+    ).length;
+
+    return {
+      total,
+      solvedCount,
+      percentage: total > 0 ? Math.round((solvedCount / total) * 100) : 0,
+      easyTotal,
+      easySolved,
+      medTotal,
+      medSolved,
+      hardTotal,
+      hardSolved
+    };
+  }, [solvedProblemIds]);
+
+  // Filter Problems
+  const filteredProblems = useMemo(() => {
+    return PLACEMENT_QUESTION_BANK.filter((p) => {
+      // Search matching (Title, ID, Scenario, Companies, Pattern)
+      if (searchQuery.trim()) {
+        const query = searchQuery.toLowerCase();
+        const matchesTitle = p.title.toLowerCase().includes(query);
+        const matchesId = p.id.toLowerCase().includes(query);
+        const matchesPattern = p.pattern.toLowerCase().includes(query);
+        const matchesScenario = p.scenario.toLowerCase().includes(query);
+        const matchesCompany = p.companies.some((c) => c.toLowerCase().includes(query));
+        if (!matchesTitle && !matchesId && !matchesPattern && !matchesScenario && !matchesCompany) {
+          return false;
+        }
+      }
+
+      // Topic Filter
+      if (selectedTopic !== 'All' && p.topic !== selectedTopic) {
+        return false;
+      }
+
+      // Difficulty Filter
+      if (selectedDifficulty !== 'All' && p.difficulty !== selectedDifficulty) {
+        return false;
+      }
+
+      // Status Filter
+      if (selectedStatus === 'Solved' && !solvedProblemIds.includes(p.id)) {
+        return false;
+      }
+      if (selectedStatus === 'Todo' && solvedProblemIds.includes(p.id)) {
+        return false;
+      }
+
+      // Company Filter
+      if (selectedCompany !== 'All' && !p.companies.includes(selectedCompany)) {
+        return false;
+      }
+
+      return true;
+    });
+  }, [searchQuery, selectedTopic, selectedDifficulty, selectedStatus, selectedCompany, solvedProblemIds]);
+
+  // Pick Random Unsolved Problem
+  const handlePickRandom = () => {
+    const unsolved = PLACEMENT_QUESTION_BANK.filter((p) => !solvedProblemIds.includes(p.id));
+    const pool = unsolved.length > 0 ? unsolved : PLACEMENT_QUESTION_BANK;
+    const random = pool[Math.floor(Math.random() * pool.length)];
+    if (random) {
+      onSelectProblem(random.id);
+    }
+  };
+
+  return (
+    <div className="min-h-full bg-[#0a0a0c] text-slate-100 font-sans p-4 sm:p-6 lg:p-8 space-y-6">
+      
+      {/* ===================================================================
+          1. HEADER BANNER: LEETCODE / CODEFORCES PROBLEMSET HERO
+          =================================================================== */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-slate-900 via-[#131722] to-slate-900 border border-slate-800 p-6 sm:p-8 shadow-2xl">
+        <div className="absolute top-0 right-0 -mt-10 -mr-10 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute bottom-0 left-1/3 -mb-10 w-80 h-80 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
+
+        <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+          <div className="space-y-2 max-w-2xl">
+            <div className="flex items-center gap-2">
+              <span className="px-3 py-1 rounded-full bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 font-mono text-xs font-bold flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>60 Curated Master Placement Bank</span>
+              </span>
+              <span className="px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-mono text-xs font-bold">
+                Host GCC 16.1.0 Online Judge
+              </span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white tracking-tight">
+              DSA Placement Problemset
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-400 leading-relaxed font-normal">
+              Structured LeetCode-style questionnaire covering fundamental to advanced patterns across Arrays, Strings, Linked Lists, Stacks, and Queues with authentic standard input/output evaluation.
+            </p>
+          </div>
+
+          {/* Quick Action Buttons */}
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              onClick={handlePickRandom}
+              className="px-4 py-2.5 rounded-2xl bg-cyan-600 hover:bg-cyan-500 text-white font-mono font-bold text-xs flex items-center gap-2 shadow-lg shadow-cyan-950 transition-all cursor-pointer hover:scale-[1.02]"
+              title="Pick a random unsolved problem"
+            >
+              <Shuffle className="w-4 h-4" />
+              <span>Pick Random</span>
+            </button>
+
+            <button
+              onClick={() => onNavigateTab('coding-lab')}
+              className="px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-mono font-bold text-xs flex items-center gap-2 shadow-lg shadow-emerald-950 transition-all cursor-pointer hover:scale-[1.02]"
+              title="Open the C++ Coding Lab workspace"
+            >
+              <Terminal className="w-4 h-4" />
+              <span>Open Coding Lab</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* ===================================================================
+          2. LEETCODE PROGRESS & DIFFICULTY COUNTERS STRIP
+          =================================================================== */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 font-mono">
+        {/* Overall Progress Card */}
+        <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-between">
+          <div className="space-y-1">
+            <span className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">
+              Total Solved
+            </span>
+            <div className="text-2xl font-black text-white">
+              {stats.solvedCount} <span className="text-sm text-slate-500 font-normal">/ {stats.total}</span>
+            </div>
+            <span className="text-[10px] text-cyan-400 font-semibold">
+              {stats.percentage}% Placement Readiness
+            </span>
+          </div>
+          <div className="w-14 h-14 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center font-black text-sm text-cyan-400">
+            {stats.percentage}%
+          </div>
+        </div>
+
+        {/* Beginner (Easy) Card */}
+        <div className="p-4 rounded-2xl bg-emerald-950/20 border border-emerald-900/40 space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-emerald-400 font-bold uppercase tracking-wider text-[11px]">
+              Beginner (Easy)
+            </span>
+            <span className="text-emerald-300 font-black text-sm">
+              {stats.easySolved} / {stats.easyTotal}
+            </span>
+          </div>
+          <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+            <div
+              className="bg-emerald-500 h-full rounded-full transition-all duration-500"
+              style={{ width: `${(stats.easySolved / stats.easyTotal) * 100}%` }}
+            />
+          </div>
+          <span className="text-[10px] text-slate-400 block">Core syntax, linear scan &amp; pointers</span>
+        </div>
+
+        {/* Intermediate (Medium) Card */}
+        <div className="p-4 rounded-2xl bg-amber-950/20 border border-amber-900/40 space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-amber-400 font-bold uppercase tracking-wider text-[11px]">
+              Intermediate (Medium)
+            </span>
+            <span className="text-amber-300 font-black text-sm">
+              {stats.medSolved} / {stats.medTotal}
+            </span>
+          </div>
+          <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+            <div
+              className="bg-amber-500 h-full rounded-full transition-all duration-500"
+              style={{ width: `${(stats.medSolved / stats.medTotal) * 100}%` }}
+            />
+          </div>
+          <span className="text-[10px] text-slate-400 block">Two pointers, sliding window &amp; stacks</span>
+        </div>
+
+        {/* Advanced (Hard) Card */}
+        <div className="p-4 rounded-2xl bg-rose-950/20 border border-rose-900/40 space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-rose-400 font-bold uppercase tracking-wider text-[11px]">
+              Advanced (Hard)
+            </span>
+            <span className="text-rose-300 font-black text-sm">
+              {stats.hardSolved} / {stats.hardTotal}
+            </span>
+          </div>
+          <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+            <div
+              className="bg-rose-500 h-full rounded-full transition-all duration-500"
+              style={{ width: `${(stats.hardSolved / stats.hardTotal) * 100}%` }}
+            />
+          </div>
+          <span className="text-[10px] text-slate-400 block">Monotonic queues &amp; complex optimizations</span>
+        </div>
+      </div>
+
+      {/* ===================================================================
+          3. TOPIC CAROUSEL FILTER PILLS
+          =================================================================== */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none font-mono text-xs">
+        {[
+          { label: 'All Topics', count: 60, val: 'All' },
+          { label: 'Arrays', count: 16, val: 'Arrays' },
+          { label: 'Strings', count: 12, val: 'Strings' },
+          { label: 'Linked Lists', count: 12, val: 'Linked Lists' },
+          { label: 'Stacks', count: 10, val: 'Stacks' },
+          { label: 'Queues & Deques', count: 10, val: 'Queues & Deques' }
+        ].map((t) => (
+          <button
+            key={t.val}
+            onClick={() => setSelectedTopic(t.val)}
+            className={`px-4 py-2 rounded-xl whitespace-nowrap font-bold transition-all cursor-pointer flex items-center gap-2 border ${
+              selectedTopic === t.val
+                ? 'bg-cyan-500 text-slate-950 border-cyan-400 shadow-md shadow-cyan-950/50'
+                : 'bg-slate-900/70 text-slate-400 border-slate-800 hover:bg-slate-800 hover:text-slate-200'
+            }`}
+          >
+            <span>{t.label}</span>
+            <span
+              className={`text-[10px] px-1.5 py-0.2 rounded-md ${
+                selectedTopic === t.val ? 'bg-cyan-950/40 text-slate-950 font-black' : 'bg-slate-800 text-slate-400'
+              }`}
+            >
+              {t.count}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {/* ===================================================================
+          4. SEARCH & FILTER TOOLBAR (LEETCODE STYLE)
+          =================================================================== */}
+      <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-wrap items-center justify-between gap-3 font-mono text-xs">
+        
+        {/* Search Input */}
+        <div className="relative flex-1 min-w-[240px]">
+          <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search by title, ID (ARR-001), pattern, company (Amazon)..."
+            className="w-full pl-10 pr-4 py-2 bg-slate-950 rounded-xl border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              className="absolute right-3 top-3 text-slate-500 hover:text-slate-300"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Difficulty Dropdown */}
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] text-slate-400">Difficulty:</span>
+          <select
+            value={selectedDifficulty}
+            onChange={(e) => setSelectedDifficulty(e.target.value)}
+            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer"
+          >
+            <option value="All">All Difficulties</option>
+            <option value="Beginner">Beginner (Easy)</option>
+            <option value="Intermediate">Intermediate (Medium)</option>
+            <option value="Advanced">Advanced (Hard)</option>
+          </select>
+        </div>
+
+        {/* Status Dropdown */}
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] text-slate-400">Status:</span>
+          <select
+            value={selectedStatus}
+            onChange={(e) => setSelectedStatus(e.target.value as any)}
+            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer"
+          >
+            <option value="All">All Status</option>
+            <option value="Solved">Solved (✓)</option>
+            <option value="Todo">Todo (○)</option>
+          </select>
+        </div>
+
+        {/* Company Filter Dropdown */}
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] text-slate-400">Company:</span>
+          <select
+            value={selectedCompany}
+            onChange={(e) => setSelectedCompany(e.target.value)}
+            className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer max-w-[160px]"
+          >
+            <option value="All">All Companies</option>
+            {allCompanies.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Clear Filters Button */}
+        {(searchQuery || selectedTopic !== 'All' || selectedDifficulty !== 'All' || selectedStatus !== 'All' || selectedCompany !== 'All') && (
+          <button
+            onClick={() => {
+              setSearchQuery('');
+              setSelectedTopic('All');
+              setSelectedDifficulty('All');
+              setSelectedStatus('All');
+              setSelectedCompany('All');
+            }}
+            className="px-3 py-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition-colors cursor-pointer text-xs"
+          >
+            Reset Filters
+          </button>
+        )}
+      </div>
+
+      {/* ===================================================================
+          5. THE LEETCODE-STYLE QUESTIONNAIRE TABLE
+          =================================================================== */}
+      <div className="rounded-3xl border border-slate-800 bg-[#121215] overflow-hidden shadow-2xl">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left font-mono text-xs">
+            <thead>
+              <tr className="border-b border-slate-800 bg-slate-950/80 text-[11px] text-slate-400 uppercase tracking-wider select-none">
+                <th className="py-3.5 px-4 w-12 text-center">Status</th>
+                <th className="py-3.5 px-4">Problem</th>
+                <th className="py-3.5 px-4 hidden md:table-cell">Pattern</th>
+                <th className="py-3.5 px-4 hidden lg:table-cell">Target</th>
+                <th className="py-3.5 px-4 hidden sm:table-cell">Companies</th>
+                <th className="py-3.5 px-4 text-center">Difficulty</th>
+                <th className="py-3.5 px-4 w-28 text-center">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {filteredProblems.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-12 text-center text-slate-500 font-mono">
+                    <p className="text-sm font-bold">No questions found matching your filter criteria.</p>
+                    <p className="text-xs text-slate-600 mt-1">Try clearing filters or searching for another topic.</p>
+                  </td>
+                </tr>
+              ) : (
+                filteredProblems.map((prob) => {
+                  const isSolved = solvedProblemIds.includes(prob.id);
+
+                  return (
+                    <tr
+                      key={prob.id}
+                      onClick={() => setPreviewProblem(prob)}
+                      className="hover:bg-slate-800/40 transition-colors group cursor-pointer"
+                    >
+                      {/* Status Icon */}
+                      <td className="py-3.5 px-4 text-center">
+                        {isSolved ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400 mx-auto" />
+                        ) : (
+                          <Circle className="w-3.5 h-3.5 text-slate-600 mx-auto group-hover:text-slate-400" />
+                        )}
+                      </td>
+
+                      {/* Problem Title & ID & Context */}
+                      <td className="py-3.5 px-4 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] text-cyan-400 font-bold bg-cyan-950/80 px-1.5 py-0.5 rounded border border-cyan-800/60">
+                            {prob.id}
+                          </span>
+                          <span className="font-bold text-slate-100 group-hover:text-cyan-400 transition-colors">
+                            {prob.title}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 line-clamp-1">
+                          {prob.scenario.replace(/### Real-World Placement Scenario\n/, '')}
+                        </p>
+                      </td>
+
+                      {/* Pattern & Subtopic */}
+                      <td className="py-3.5 px-4 hidden md:table-cell">
+                        <span className="px-2.5 py-1 rounded-lg bg-slate-800/80 text-slate-300 text-[11px] border border-slate-700/60">
+                          {prob.pattern}
+                        </span>
+                      </td>
+
+                      {/* Target Complexity */}
+                      <td className="py-3.5 px-4 hidden lg:table-cell text-slate-400 text-[11px]">
+                        <span className="text-emerald-400 font-bold">{prob.timeComplexity}</span>
+                        <span className="text-slate-600 mx-1">•</span>
+                        <span className="text-cyan-400">{prob.spaceComplexity}</span>
+                      </td>
+
+                      {/* Companies */}
+                      <td className="py-3.5 px-4 hidden sm:table-cell">
+                        <div className="flex flex-wrap gap-1 max-w-xs">
+                          {prob.companies.slice(0, 2).map((comp, cIdx) => (
+                            <span
+                              key={cIdx}
+                              className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700/50"
+                            >
+                              {comp}
+                            </span>
+                          ))}
+                          {prob.companies.length > 2 && (
+                            <span className="text-[10px] text-slate-500 self-center">
+                              +{prob.companies.length - 2}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Difficulty Badge */}
+                      <td className="py-3.5 px-4 text-center">
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider inline-block ${
+                            prob.difficulty === 'Beginner'
+                              ? 'bg-emerald-950/60 text-emerald-400 border border-emerald-800/60'
+                              : prob.difficulty === 'Intermediate'
+                              ? 'bg-amber-950/60 text-amber-400 border border-amber-800/60'
+                              : 'bg-rose-950/60 text-rose-400 border border-rose-800/60'
+                          }`}
+                        >
+                          {prob.difficulty}
+                        </span>
+                      </td>
+
+                      {/* Action Button: Solve ➔ */}
+                      <td className="py-3.5 px-4 text-center" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          onClick={() => onSelectProblem(prob.id)}
+                          className={`w-full py-1.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1 transition-all cursor-pointer shadow-sm ${
+                            isSolved
+                              ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                              : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-950'
+                          }`}
+                        >
+                          <span>{isSolved ? 'Review' : 'Solve'}</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Table Footer */}
+        <div className="p-4 bg-slate-950 border-t border-slate-800 flex items-center justify-between text-xs text-slate-500 font-mono">
+          <span>Showing {filteredProblems.length} of {PLACEMENT_QUESTION_BANK.length} problems</span>
+          <span className="text-[11px]">Powered by MSYS2 g++ 16.1.0 • GCC C++17</span>
+        </div>
+      </div>
+
+      {/* ===================================================================
+          6. QUICK PREVIEW MODAL (WHEN A STUDENT CLICKS A ROW)
+          =================================================================== */}
+      {previewProblem && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-[#18181b] rounded-3xl border border-slate-800 shadow-2xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden text-slate-100 font-mono">
+            {/* Modal Header */}
+            <div className="p-5 border-b border-slate-800 flex items-center justify-between bg-slate-900/60">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs px-2 py-0.5 rounded bg-cyan-950 text-cyan-400 border border-cyan-800 font-bold">
+                    {previewProblem.id}
+                  </span>
+                  <h3 className="text-base font-black text-white">
+                    {previewProblem.title}
+                  </h3>
+                </div>
+                <div className="flex items-center gap-2 text-xs text-slate-400">
+                  <span>{previewProblem.topic}</span>
+                  <span>•</span>
+                  <span>{previewProblem.pattern}</span>
+                  <span>•</span>
+                  <span className={
+                    previewProblem.difficulty === 'Beginner' ? 'text-emerald-400' :
+                    previewProblem.difficulty === 'Intermediate' ? 'text-amber-400' : 'text-rose-400'
+                  }>
+                    {previewProblem.difficulty}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setPreviewProblem(null)}
+                className="p-1.5 rounded-xl hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Content */}
+            <div className="p-6 overflow-y-auto space-y-4 text-xs">
+              {/* Placement Scenario */}
+              <div className="p-4 rounded-2xl bg-cyan-950/20 border border-cyan-900/40 text-cyan-200 space-y-1.5 leading-relaxed">
+                <span className="font-bold text-cyan-400 block uppercase text-[10px]">
+                  Real-World Engineering Scenario
+                </span>
+                <p className="whitespace-pre-line text-slate-300">
+                  {previewProblem.scenario.replace(/### Real-World Placement Scenario\n/, '')}
+                </p>
+              </div>
+
+              {/* Problem Statement */}
+              <div className="space-y-1.5">
+                <span className="font-bold text-slate-400 uppercase text-[10px]">
+                  Problem Statement
+                </span>
+                <p className="text-slate-200 leading-relaxed whitespace-pre-line bg-slate-900 p-3.5 rounded-xl border border-slate-800">
+                  {previewProblem.problemStatement}
+                </p>
+              </div>
+
+              {/* Target Complexity & Constraints */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="p-3 bg-slate-900 rounded-xl border border-slate-800 space-y-1">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold">Constraints</span>
+                  <ul className="list-disc list-inside space-y-0.5 text-slate-300 text-[11px]">
+                    {previewProblem.constraints.map((c, i) => (
+                      <li key={i}>{c}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="p-3 bg-slate-900 rounded-xl border border-slate-800 space-y-1">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold">Companies Hiring</span>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {previewProblem.companies.map((c, i) => (
+                      <span key={i} className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 text-[11px]">
+                        {c}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 bg-slate-900 border-t border-slate-800 flex items-center justify-between">
+              <span className="text-slate-500 text-xs">
+                Target: {previewProblem.timeComplexity} Time • {previewProblem.spaceComplexity} Space
+              </span>
+              <button
+                onClick={() => {
+                  onSelectProblem(previewProblem.id);
+                  setPreviewProblem(null);
+                }}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md shadow-emerald-950 transition-all cursor-pointer"
+              >
+                <span>Launch in C++ Coding Lab</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+};
