@@ -1,12 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React from 'react';
 import {
-  Play,
-  Pause,
-  ChevronLeft,
-  ChevronRight,
   Maximize2,
-  Minimize2,
-  Sparkles
+  Minimize2
 } from 'lucide-react';
 import { TraceStep } from '../services/cppTracerEngine';
 
@@ -28,10 +23,6 @@ export const PythonTutorVisualizer: React.FC<PythonTutorVisualizerProps> = ({
   isFullScreen = false,
   onToggleFullScreen
 }) => {
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1000); // ms per step
-  const playTimerRef = useRef<any>(null);
-
   const totalSteps = steps.length;
   const activeStep: TraceStep = steps[currentStepIdx] || {
     stepNumber: 1,
@@ -46,41 +37,19 @@ export const PythonTutorVisualizer: React.FC<PythonTutorVisualizerProps> = ({
 
   const codeLines = code.split('\n');
 
-  // Auto-play timer
-  useEffect(() => {
-    if (isPlaying) {
-      playTimerRef.current = setInterval(() => {
-        if (currentStepIdx >= totalSteps - 1) {
-          setIsPlaying(false);
-        } else {
-          onStepChange(currentStepIdx + 1);
-        }
-      }, playbackSpeed);
-    } else {
-      if (playTimerRef.current) clearInterval(playTimerRef.current);
-    }
-    return () => {
-      if (playTimerRef.current) clearInterval(playTimerRef.current);
-    };
-  }, [isPlaying, currentStepIdx, totalSteps, playbackSpeed, onStepChange]);
-
   const handleFirst = () => {
-    setIsPlaying(false);
     onStepChange(0);
   };
 
   const handlePrev = () => {
-    setIsPlaying(false);
     onStepChange(Math.max(0, currentStepIdx - 1));
   };
 
   const handleNext = () => {
-    setIsPlaying(false);
     onStepChange(Math.min(totalSteps - 1, currentStepIdx + 1));
   };
 
   const handleLast = () => {
-    setIsPlaying(false);
     onStepChange(totalSteps - 1);
   };
 
@@ -196,7 +165,6 @@ export const PythonTutorVisualizer: React.FC<PythonTutorVisualizerProps> = ({
 
             {/* Step Explanation Banner */}
             <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-950 flex items-start gap-2">
-              <Sparkles className="w-4 h-4 text-sky-600 flex-shrink-0 mt-0.5" />
               <div className="space-y-0.5">
                 <span className="font-bold font-mono">Step {activeStep.stepNumber}:</span>
                 <p className="font-sans text-[11px] leading-relaxed text-sky-900">
@@ -215,21 +183,18 @@ export const PythonTutorVisualizer: React.FC<PythonTutorVisualizerProps> = ({
                 min={0}
                 max={Math.max(0, totalSteps - 1)}
                 value={currentStepIdx}
-                onChange={(e) => {
-                  setIsPlaying(false);
-                  onStepChange(parseInt(e.target.value, 10));
-                }}
+                onChange={(e) => onStepChange(parseInt(e.target.value, 10))}
                 className="w-full accent-slate-800 cursor-pointer h-1.5 bg-slate-200 rounded-lg"
               />
             </div>
 
-            {/* Buttons: << First | < Prev | Next > | Last >> */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+            {/* Exactly 4 Stepper Buttons: << First | < Prev | Next > | Last >> */}
+            <div className="flex flex-col items-center gap-2 pt-1">
+              <div className="flex items-center justify-center gap-2">
                 <button
                   onClick={handleFirst}
                   disabled={currentStepIdx === 0}
-                  className="px-2.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-white rounded-lg text-xs font-mono font-medium shadow-2xs transition-all cursor-pointer"
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-300 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-slate-50 rounded text-xs font-mono text-slate-800 shadow-2xs transition-colors cursor-pointer"
                   title="First Step"
                 >
                   &lt;&lt; First
@@ -237,53 +202,32 @@ export const PythonTutorVisualizer: React.FC<PythonTutorVisualizerProps> = ({
                 <button
                   onClick={handlePrev}
                   disabled={currentStepIdx === 0}
-                  className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-white rounded-lg text-xs font-mono font-bold shadow-2xs transition-all cursor-pointer flex items-center gap-1"
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-300 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-slate-50 rounded text-xs font-mono text-slate-800 shadow-2xs transition-colors cursor-pointer"
+                  title="Previous Step"
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                  <span>Prev</span>
+                  &lt; Prev
                 </button>
                 <button
                   onClick={handleNext}
                   disabled={currentStepIdx >= totalSteps - 1}
-                  className="px-3 py-1.5 bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-slate-900 rounded-lg text-xs font-mono font-bold shadow-2xs transition-all cursor-pointer flex items-center gap-1"
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-300 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-slate-50 rounded text-xs font-mono text-slate-800 shadow-2xs transition-colors cursor-pointer"
+                  title="Next Step"
                 >
-                  <span>Next</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  Next &gt;
                 </button>
                 <button
                   onClick={handleLast}
                   disabled={currentStepIdx >= totalSteps - 1}
-                  className="px-2.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-white rounded-lg text-xs font-mono font-medium shadow-2xs transition-all cursor-pointer"
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-300 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-slate-50 rounded text-xs font-mono text-slate-800 shadow-2xs transition-colors cursor-pointer"
                   title="Last Step"
                 >
                   Last &gt;&gt;
                 </button>
               </div>
 
-              {/* Play / Pause Auto-Step */}
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setIsPlaying(!isPlaying)}
-                  className={`p-1.5 rounded-lg border text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                    isPlaying
-                      ? 'bg-rose-50 border-rose-300 text-rose-700'
-                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                  }`}
-                  title={isPlaying ? 'Pause Auto-stepping' : 'Auto-play Steps'}
-                >
-                  {isPlaying ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-                  <span>{isPlaying ? 'Pause' : 'Play'}</span>
-                </button>
-
-                <select
-                  value={playbackSpeed}
-                  onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
-                  className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-[11px] font-mono text-slate-600 focus:outline-none"
-                >
-                  <option value={1500}>0.7x</option>
-                  <option value={1000}>1.0x</option>
-                  <option value={500}>2.0x</option>
-                </select>
+              {/* Centered Step Indicator: Step X of Y */}
+              <div className="text-center font-sans text-xs text-slate-700">
+                Step {currentStepIdx + 1} of {Math.max(1, totalSteps)}
               </div>
             </div>
           </div>

@@ -95,7 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'C++ Visualizer',
       icon: Cpu,
       section: 'coding',
-      tag: 'Python Tutor'
+      tag: 'Interactive'
     },
 
     // System

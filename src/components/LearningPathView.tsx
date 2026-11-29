@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { LEARNING_NOTES } from '../data/learningNotes';
-import { LearningNote } from '../types';
+import { LearningNote, ModuleId } from '../types';
 import {
   CheckCircle2,
   Sparkles,
@@ -12,7 +12,10 @@ import {
   ExternalLink,
   XCircle,
   Zap,
-  Clock
+  Clock,
+  Download,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 
 interface LearningPathViewProps {
@@ -28,10 +31,15 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
   // Navigation Mode: 'catalog' (all modules overview) or 'reader' (inside a single full note)
   const [viewMode, setViewMode] = useState<'catalog' | 'reader'>('catalog');
   const [selectedNoteId, setSelectedNoteId] = useState<string>(initialNoteId);
-  const [activeCategory, setActiveCategory] = useState<'all' | 'fundamental' | 'core_dsa'>('all');
+  const [activeCategory, setActiveCategory] = useState<'all' | ModuleId>('all');
   const [bookmarkedNotes, setBookmarkedNotes] = useState<Record<string, boolean>>({});
   const [completedNotes, setCompletedNotes] = useState<Record<string, boolean>>({ F01: true });
   const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({});
+  const [revealedAnswers, setRevealedAnswers] = useState<Record<string, boolean>>({});
+
+  const toggleRevealAnswer = (questionId: string) => {
+    setRevealedAnswers((prev) => ({ ...prev, [questionId]: !prev[questionId] }));
+  };
 
   const activeNoteIndex = LEARNING_NOTES.findIndex((n) => n.id === selectedNoteId);
   const activeNote: LearningNote =
@@ -45,7 +53,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
 
   const filteredNotes = LEARNING_NOTES.filter((note) => {
     if (activeCategory === 'all') return true;
-    return note.category === activeCategory;
+    return note.moduleId === activeCategory;
   });
 
   const toggleBookmark = (id: string) => {
@@ -68,13 +76,13 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-w-0 bg-[#F8FAFC] text-slate-900 font-sans">
-      
+
       {/* =====================================================================
           1. VIEW A: CURRICULUM CATALOG & MODULE HUB (When viewMode === 'catalog')
           ===================================================================== */}
       {viewMode === 'catalog' && (
         <div className="flex-1 py-8 px-6 sm:px-10 max-w-7xl mx-auto w-full space-y-8 animate-in fade-in duration-200">
-          
+
           {/* In-page Header: Title & Category Filter Tabs */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
             <div className="space-y-1">
@@ -95,38 +103,29 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
               </p>
             </div>
 
-            {/* Category Filter Tabs */}
-            <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold shadow-xs self-start md:self-auto flex-shrink-0">
-              <button
-                onClick={() => setActiveCategory('all')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  activeCategory === 'all'
-                    ? 'bg-white text-emerald-800 shadow-xs font-black'
+            {/* Category Filter Tabs (All 5 Modules) */}
+            <div className="flex flex-wrap items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold shadow-xs self-start md:self-auto gap-1">
+              {[
+                { id: 'all' as const, label: `All (${LEARNING_NOTES.length})` },
+                { id: 'foundations' as const, label: 'Foundations (F01–F07)' },
+                { id: 'arrays' as const, label: 'Arrays (A01–A06)' },
+                { id: 'linked-lists' as const, label: 'Linked Lists (LL01–LL05)' },
+                { id: 'stacks' as const, label: 'Stacks (ST01–ST06)' },
+                { id: 'queues' as const, label: 'Queues (Q01–Q06)' }
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveCategory(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${activeCategory === tab.id
+                    ? tab.id === 'all' || tab.id === 'foundations'
+                      ? 'bg-white text-emerald-800 shadow-xs font-black'
+                      : 'bg-white text-cyan-800 shadow-xs font-black'
                     : 'text-slate-600 hover:text-slate-950'
-                }`}
-              >
-                All Notes ({LEARNING_NOTES.length})
-              </button>
-              <button
-                onClick={() => setActiveCategory('fundamental')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  activeCategory === 'fundamental'
-                    ? 'bg-white text-emerald-800 shadow-xs font-black'
-                    : 'text-slate-600 hover:text-slate-950'
-                }`}
-              >
-                Foundations (F01–F07)
-              </button>
-              <button
-                onClick={() => setActiveCategory('core_dsa')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  activeCategory === 'core_dsa'
-                    ? 'bg-white text-cyan-800 shadow-xs font-black'
-                    : 'text-slate-600 hover:text-slate-950'
-                }`}
-              >
-                Core DSA (Arrays)
-              </button>
+                    }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -156,21 +155,19 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                 <div
                   key={note.id}
                   onClick={() => handleOpenNote(note.id)}
-                  className={`cursor-pointer transition-all duration-300 group ${
-                    isFundamental ? 'lightning-border-emerald' : 'lightning-border-cyan'
-                  }`}
+                  className={`cursor-pointer transition-all duration-300 group ${isFundamental ? 'lightning-border-emerald' : 'lightning-border-cyan'
+                    }`}
                 >
                   <div className="lightning-inner p-6 space-y-4 flex flex-col justify-between h-full group-hover:scale-[1.01] transition-transform">
-                    
+
                     <div className="space-y-3">
                       {/* Top Pill Row */}
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className={`text-xs font-mono font-black px-2.5 py-1 rounded-lg border ${
-                            isFundamental
-                              ? 'bg-emerald-100 text-emerald-950 border-emerald-300'
-                              : 'bg-cyan-100 text-cyan-950 border-cyan-300'
-                          }`}>
+                          <span className={`text-xs font-mono font-black px-2.5 py-1 rounded-lg border ${isFundamental
+                            ? 'bg-emerald-100 text-emerald-950 border-emerald-300'
+                            : 'bg-cyan-100 text-cyan-950 border-cyan-300'
+                            }`}>
                             NOTE {note.id}
                           </span>
                           <span className="text-[11px] font-mono text-slate-600 font-bold flex items-center gap-1">
@@ -240,7 +237,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
           ===================================================================== */}
       {viewMode === 'reader' && (
         <div className="flex-1 py-8 px-4 sm:px-10 max-w-5xl mx-auto w-full space-y-8 font-sans text-slate-800 animate-in fade-in duration-200">
-          
+
           {/* Top In-page Action Strip */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
             <button
@@ -254,17 +251,15 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
             <div className="flex items-center gap-2 self-start sm:self-auto">
               <button
                 onClick={() => toggleBookmark(activeNote.id)}
-                className={`p-2.5 rounded-xl border text-xs flex items-center gap-1.5 font-bold transition-all cursor-pointer ${
-                  bookmarkedNotes[activeNote.id]
-                    ? 'bg-amber-50 border-amber-300 text-amber-900 shadow-xs'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
+                className={`p-2.5 rounded-xl border text-xs flex items-center gap-1.5 font-bold transition-all cursor-pointer ${bookmarkedNotes[activeNote.id]
+                  ? 'bg-amber-50 border-amber-300 text-amber-900 shadow-xs'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
                 title="Save note"
               >
                 <Bookmark
-                  className={`w-4 h-4 ${
-                    bookmarkedNotes[activeNote.id] ? 'fill-current text-amber-500' : 'text-slate-400'
-                  }`}
+                  className={`w-4 h-4 ${bookmarkedNotes[activeNote.id] ? 'fill-current text-amber-500' : 'text-slate-400'
+                    }`}
                 />
                 <span className="hidden sm:inline">
                   {bookmarkedNotes[activeNote.id] ? 'Saved' : 'Bookmark'}
@@ -273,11 +268,10 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
 
               <button
                 onClick={() => toggleComplete(activeNote.id)}
-                className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                  completedNotes[activeNote.id]
-                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
+                className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${completedNotes[activeNote.id]
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
               >
                 <CheckCircle2 className="w-4 h-4" />
                 <span className="hidden sm:inline">
@@ -294,7 +288,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
               </button>
             </div>
           </div>
-          
+
           {/* Quick Switcher Ribbon: "Which FR do you want next?" */}
           <div className="p-4 rounded-2xl bg-white border-2 border-slate-200/90 shadow-sm space-y-2.5">
             <div className="flex items-center justify-between text-xs">
@@ -307,23 +301,20 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               {LEARNING_NOTES.map((n) => {
                 const isActive = n.id === activeNote.id;
                 return (
                   <button
                     key={n.id}
                     onClick={() => handleOpenNote(n.id)}
-                    className={`px-3 py-1.5 rounded-xl font-mono text-xs font-black transition-all flex items-center gap-1.5 ${
-                      isActive
-                        ? 'bg-emerald-600 text-white shadow-md ring-2 ring-emerald-400/40 scale-105'
-                        : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300'
-                    }`}
+                    title={`${n.id}: ${n.title}`}
+                    className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-black transition-all flex items-center gap-1 cursor-pointer ${isActive
+                      ? 'bg-emerald-600 text-white shadow-md ring-2 ring-emerald-400/40 scale-105'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300'
+                      }`}
                   >
                     <span>{n.id}</span>
-                    <span className="font-sans text-[11px] font-bold truncate max-w-[120px] hidden md:inline">
-                      {n.title.split(' ')[0]}
-                    </span>
                   </button>
                 );
               })}
@@ -356,14 +347,27 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                   </p>
                 </div>
 
-                <button
-                  onClick={() => onStartEvaluation(activeNote.id)}
-                  className="neon-btn-primary px-5 py-3 rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-md hover:scale-105 transition-all self-start sm:self-auto flex-shrink-0"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  <span>Take Topic Test</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto flex-shrink-0">
+                  {activeNote.pdfDownload && (
+                    <a
+                      href={`${encodeURI(activeNote.pdfDownload.path)}?download=${encodeURIComponent(activeNote.pdfDownload.filename)}`}
+                      download={activeNote.pdfDownload.filename}
+                      className="px-4 py-3 rounded-xl bg-white hover:bg-emerald-50 border-2 border-emerald-400 text-emerald-900 text-xs font-extrabold flex items-center gap-2 shadow-xs hover:scale-105 transition-all cursor-pointer"
+                      title={`Download ${activeNote.pdfDownload.filename}`}
+                    >
+                      <Download className="w-4 h-4 text-emerald-700" />
+                      <span>Download Handwritten Notes PDF</span>
+                    </a>
+                  )}
+                  <button
+                    onClick={() => onStartEvaluation(activeNote.id)}
+                    className="neon-btn-primary px-5 py-3 rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-md hover:scale-105 transition-all cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>Take Topic Test</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               {/* Note Specification Details Table */}
@@ -461,7 +465,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                 <h3 className="text-sm font-black text-slate-950">
                   3.1 Conceptual Overview
                 </h3>
-                <p className="text-xs sm:text-sm text-slate-800 font-semibold leading-relaxed">
+                <p className="text-xs sm:text-sm text-slate-800 font-semibold leading-relaxed whitespace-pre-line">
                   {activeNote.introduction.whatIsIt}
                 </p>
               </div>
@@ -473,7 +477,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                   <span className="text-xs font-black uppercase tracking-wider block text-amber-900">
                     Real-World Analogy
                   </span>
-                  <p className="text-xs sm:text-sm leading-relaxed font-semibold">
+                  <p className="text-xs sm:text-sm leading-relaxed font-semibold whitespace-pre-line">
                     {activeNote.introduction.analogy}
                   </p>
                 </div>
@@ -507,7 +511,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
               </h2>
 
               <div className="bg-white p-6 sm:p-8 rounded-3xl border-2 border-slate-200 shadow-sm space-y-6">
-                <p className="text-xs sm:text-sm text-slate-800 font-semibold leading-relaxed">
+                <p className="text-xs sm:text-sm text-slate-800 font-semibold leading-relaxed whitespace-pre-line">
                   {sec.content}
                 </p>
 
@@ -533,11 +537,47 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                             {row.map((cell, cIdx) => (
                               <td
                                 key={cIdx}
-                                className={`p-3.5 font-bold ${
-                                  cIdx === 0
-                                    ? 'text-emerald-900 font-black'
-                                    : 'text-slate-800'
-                                }`}
+                                className={`p-3.5 font-bold whitespace-pre-line ${cIdx === 0
+                                  ? 'text-emerald-900 font-black'
+                                  : 'text-slate-800'
+                                  }`}
+                              >
+                                {cell}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {/* Dry-Run Table if present */}
+                {sec.dryRunTable && (
+                  <div className="overflow-x-auto rounded-2xl border-2 border-slate-200">
+                    <table className="w-full text-left text-xs font-mono border-collapse">
+                      <thead>
+                        <tr className="bg-slate-100 text-slate-950 border-b border-slate-200">
+                          {sec.dryRunTable.headers.map((h, i) => (
+                            <th key={i} className="p-3.5 font-black uppercase tracking-wider">
+                              {h}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {sec.dryRunTable.rows.map((row, rIdx) => (
+                          <tr
+                            key={rIdx}
+                            className={rIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}
+                          >
+                            {row.map((cell, cIdx) => (
+                              <td
+                                key={cIdx}
+                                className={`p-3.5 font-bold whitespace-pre-line ${cIdx === 0
+                                  ? 'text-emerald-900 font-black'
+                                  : 'text-slate-800'
+                                  }`}
                               >
                                 {cell}
                               </td>
@@ -576,14 +616,16 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                             <span className="text-emerald-400 font-black flex-shrink-0">
                               Output:
                             </span>
-                            <span className="text-slate-200">{codeBlock.expectedOutput}</span>
+                            <pre className="text-slate-200 whitespace-pre-wrap leading-relaxed font-mono">{codeBlock.expectedOutput}</pre>
                           </div>
                         )}
 
-                        <div className="p-3 bg-slate-900 border-t border-slate-800 text-xs font-sans text-slate-300 font-medium">
-                          <strong>Execution Logic: </strong>
-                          {codeBlock.explanation}
-                        </div>
+                        {codeBlock.explanation && (
+                          <div className="p-3 bg-slate-900 border-t border-slate-800 text-xs font-sans text-slate-300 font-medium whitespace-pre-line">
+                            <strong>Execution Logic: </strong>
+                            {codeBlock.explanation}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -612,12 +654,12 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                       <XCircle className="w-4 h-4 text-rose-600" />
                       <span>Pitfall #{idx + 1}: {mistake.mistake}</span>
                     </div>
-                    <p className="text-xs sm:text-sm text-slate-800 font-semibold leading-relaxed">
+                    <p className="text-xs sm:text-sm text-slate-800 font-semibold leading-relaxed whitespace-pre-line">
                       <strong>Why this happens: </strong>
                       {mistake.problem}
                     </p>
-                    <div className="p-3 rounded-xl bg-white border border-emerald-300 text-xs font-bold text-emerald-950 flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                    <div className="p-3 rounded-xl bg-white border border-emerald-300 text-xs font-bold text-emerald-950 flex items-start gap-2 whitespace-pre-line">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
                       <span><strong>Corrected Approach: </strong>{mistake.correction}</span>
                     </div>
                   </div>
@@ -637,9 +679,24 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
               </h2>
 
               <div className="p-6 sm:p-8 rounded-3xl bg-indigo-50/50 border-2 border-indigo-300 space-y-4">
-                <p className="text-xs sm:text-sm text-slate-800 font-semibold leading-relaxed">
+                <p className="text-xs sm:text-sm text-slate-800 font-semibold leading-relaxed whitespace-pre-line">
                   {activeNote.dsaConnection.explanation}
                 </p>
+
+                {activeNote.dsaConnection.codeExample && (
+                  <div className="rounded-2xl border-2 border-slate-300 bg-slate-950 overflow-hidden shadow-inner">
+                    <div className="px-4 py-2 bg-slate-900 border-b border-slate-800 flex items-center justify-between text-xs font-mono">
+                      <span className="text-emerald-400 font-bold flex items-center gap-2">
+                        <Code2 className="w-4 h-4 text-emerald-400" />
+                        <span>DSA Connection Example</span>
+                      </span>
+                      <span className="text-[10px] text-slate-400 uppercase">C++17</span>
+                    </div>
+                    <pre className="p-4 font-mono text-xs text-emerald-300 overflow-x-auto leading-relaxed">
+                      <code>{activeNote.dsaConnection.codeExample}</code>
+                    </pre>
+                  </div>
+                )}
 
                 <div className="grid sm:grid-cols-2 gap-3 pt-2">
                   {activeNote.dsaConnection.structureUsage.map((item, idx) => (
@@ -675,6 +732,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                   const selectedOption = quizAnswers[q.id];
                   const isAnswered = selectedOption !== undefined;
                   const isCorrect = selectedOption === q.correctAnswer;
+                  const isRevealed = Boolean(revealedAnswers[q.id]);
 
                   return (
                     <div
@@ -688,11 +746,10 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
 
                         {isAnswered && (
                           <div
-                            className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-black flex items-center gap-1 uppercase ${
-                              isCorrect
-                                ? 'bg-emerald-100 text-emerald-950 border border-emerald-300'
-                                : 'bg-rose-100 text-rose-950 border border-rose-300'
-                            }`}
+                            className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-black flex items-center gap-1 uppercase ${isCorrect
+                              ? 'bg-emerald-100 text-emerald-950 border border-emerald-300'
+                              : 'bg-rose-100 text-rose-950 border border-rose-300'
+                              }`}
                           >
                             {isCorrect ? (
                               <>
@@ -708,6 +765,14 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                           </div>
                         )}
                       </div>
+
+                      {q.codeSnippet && (
+                        <div className="rounded-2xl border-2 border-slate-300 bg-slate-950 overflow-hidden shadow-inner">
+                          <pre className="p-4 font-mono text-xs text-emerald-300 overflow-x-auto leading-relaxed">
+                            <code>{q.codeSnippet}</code>
+                          </pre>
+                        </div>
+                      )}
 
                       {q.options && (
                         <div className="grid sm:grid-cols-2 gap-2.5 pt-1">
@@ -741,19 +806,45 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                         </div>
                       )}
 
+                      {!q.options && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => toggleRevealAnswer(q.id)}
+                            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            {isRevealed ? (
+                              <>
+                                <EyeOff className="w-3.5 h-3.5 text-slate-600" />
+                                <span>Hide Answer &amp; Explanation</span>
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="w-3.5 h-3.5 text-emerald-700" />
+                                <span>Show Answer &amp; Explanation</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+
                       {/* Explanation Box */}
-                      {isAnswered && (
+                      {(isAnswered || (!q.options && isRevealed)) && (
                         <div
-                          className={`p-4 rounded-xl border-2 text-xs font-mono space-y-1 ${
-                            isCorrect
-                              ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                              : 'bg-rose-50 border-rose-300 text-rose-950'
-                          }`}
+                          className={`p-4 rounded-xl border-2 text-xs font-mono space-y-1.5 ${isCorrect || !q.options
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                            : 'bg-rose-50 border-rose-300 text-rose-950'
+                            }`}
                         >
                           <span className="font-black block uppercase tracking-wider text-[10px]">
-                            Diagnostic Explanation:
+                            Answer &amp; Explanation:
                           </span>
-                          <p className="font-sans leading-relaxed font-semibold text-slate-800">
+                          {!q.options && q.correctAnswer && (
+                            <p className="font-mono text-xs font-black text-emerald-900 whitespace-pre-line">
+                              {q.correctAnswer}
+                            </p>
+                          )}
+                          <p className="font-sans leading-relaxed font-semibold text-slate-800 whitespace-pre-line">
                             {q.explanation}
                           </p>
                         </div>
@@ -790,10 +881,10 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                           key={idx}
                           className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}
                         >
-                          <td className="p-3 font-black text-emerald-900">
+                          <td className="p-3 font-black text-emerald-900 whitespace-pre-line">
                             {t.term}
                           </td>
-                          <td className="p-3 text-slate-800 font-bold">
+                          <td className="p-3 text-slate-800 font-bold whitespace-pre-line">
                             {t.remember}
                           </td>
                         </tr>
@@ -856,7 +947,7 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
               ================================================================= */}
           <div className="lightning-border-rainbow">
             <div className="lightning-inner-lg p-7 sm:p-9 space-y-6 bg-gradient-to-r from-emerald-50 via-teal-50 to-white">
-              
+
               <div className="flex flex-col sm:flex-row items-center justify-between gap-4 border-b border-slate-200 pb-6 text-center sm:text-left">
                 <div className="space-y-1">
                   <span className="text-xs font-mono font-black text-emerald-900 uppercase tracking-widest bg-emerald-100/70 px-2.5 py-0.5 rounded border border-emerald-300">

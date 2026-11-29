@@ -780,10 +780,10 @@ export function generateTraceForCpp(rawCode: string): TraceStep[] {
           }
         ],
         explanation: `Iteration ${loopVar} = ${i}: Accessing ${arrName}[${i}] = ${arrElements[i]}.${isUniqueFilter
-            ? isMatch
-              ? ` Distinct from previous value (${arrElements[i - 1]}). Outputting "${arrElements[i]} ".`
-              : ` Duplicate of previous value (${arrElements[i - 1]}). Skipping output.`
-            : ` Printing value "${arrElements[i]} " to stdout.`
+          ? isMatch
+            ? ` Distinct from previous value (${arrElements[i - 1]}). Outputting "${arrElements[i]} ".`
+            : ` Duplicate of previous value (${arrElements[i - 1]}). Skipping output.`
+          : ` Printing value "${arrElements[i]} " to stdout.`
           }`,
         structureType: 'array',
         arrayState: {
@@ -1633,10 +1633,10 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
           {/* Difficulty Badge */}
           <span
             className={`text-[11px] font-mono font-black uppercase px-2.5 py-1 rounded-lg border ${currentProblem.difficulty === 'Beginner'
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : currentProblem.difficulty === 'Intermediate'
-                  ? 'bg-amber-50 text-amber-800 border-amber-200'
-                  : 'bg-purple-50 text-purple-800 border-purple-200'
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : currentProblem.difficulty === 'Intermediate'
+                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                : 'bg-purple-50 text-purple-800 border-purple-200'
               }`}
           >
             {currentProblem.difficulty}
@@ -1646,12 +1646,6 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
           <span className="text-xs font-mono font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
             {currentProblem.topic}
           </span>
-        </div>
-
-        {/* Right side: Clean host compiler indicator */}
-        <div className="flex items-center gap-2 text-xs font-mono text-slate-500">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          <span className="font-bold text-slate-700">Native Judge: g++ 16.1.0</span>
         </div>
       </div>
 
@@ -1852,8 +1846,8 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                       <div
                         key={i}
                         className={`p-3.5 rounded-2xl border transition-all ${isUnlocked
-                            ? 'bg-amber-50/70 border-amber-200 text-amber-950'
-                            : 'bg-slate-50 border-slate-200 text-slate-400'
+                          ? 'bg-amber-50/70 border-amber-200 text-amber-950'
+                          : 'bg-slate-50 border-slate-200 text-slate-400'
                           }`}
                       >
                         <div className="flex items-center justify-between mb-1">
@@ -1961,15 +1955,15 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                   )}
                 </button>
 
-                {/* Python Tutor Visualizer Button */}
+                {/* C++ Visualizer Button */}
                 <button
                   onClick={handleRunAndTrace}
                   disabled={isExecuting}
                   className="px-3.5 py-1.5 rounded-xl bg-cyan-950/90 hover:bg-cyan-900 disabled:opacity-50 text-cyan-200 border border-cyan-700/80 font-mono font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
-                  title="Visualize memory and pointer execution step-by-step (Python Tutor style)"
+                  title="Visualize memory and pointer execution step-by-step in C++ Visualizer"
                 >
                   <Eye className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Visualize (Python Tutor)</span>
+                  <span>Visualize Execution</span>
                 </button>
               </div>
             </div>
@@ -1987,15 +1981,14 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                   return (
                     <div
                       key={i}
-                      className={`h-6 flex items-center justify-end gap-1 ${
-                        isErrorLine
-                          ? 'text-rose-400 font-black'
-                          : isExecuted
+                      className={`h-6 flex items-center justify-end gap-1 ${isErrorLine
+                        ? 'text-rose-400 font-black'
+                        : isExecuted
                           ? 'text-emerald-400 font-black'
                           : isNext
-                          ? 'text-rose-400 font-bold'
-                          : ''
-                      }`}
+                            ? 'text-rose-400 font-bold'
+                            : ''
+                        }`}
                     >
                       {isExecuted && <span className="text-emerald-400 text-xs">➔</span>}
                       {isNext && !isExecuted && <span className="text-rose-400 text-xs">➡</span>}
@@ -2033,8 +2026,8 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                 <button
                   onClick={() => setConsoleTab('testcase')}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-all cursor-pointer ${consoleTab === 'testcase'
-                      ? 'bg-[#27272a] text-white shadow-xs'
-                      : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]/60'
+                    ? 'bg-[#27272a] text-white shadow-xs'
+                    : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]/60'
                     }`}
                 >
                   <CheckSquare className="w-4 h-4 text-emerald-400" />
@@ -2047,8 +2040,8 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                 <button
                   onClick={() => setConsoleTab('result')}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-all cursor-pointer ${consoleTab === 'result'
-                      ? 'bg-[#27272a] text-white shadow-xs'
-                      : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]/60'
+                    ? 'bg-[#27272a] text-white shadow-xs'
+                    : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]/60'
                     }`}
                 >
                   <Terminal className="w-4 h-4 text-zinc-400" />
@@ -2066,14 +2059,13 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                 {/* 3. TraceON Memory Visualizer Tab */}
                 <button
                   onClick={handleRunAndTrace}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-all cursor-pointer ${
-                    consoleTab === 'trace'
-                      ? 'bg-[#27272a] text-white shadow-xs'
-                      : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]/60'
-                  }`}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-all cursor-pointer ${consoleTab === 'trace'
+                    ? 'bg-[#27272a] text-white shadow-xs'
+                    : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]/60'
+                    }`}
                 >
                   <Cpu className="w-4 h-4 text-cyan-400" />
-                  <span>Python Tutor (C++)</span>
+                  <span>C++ Visualizer</span>
                 </button>
               </div>
 
@@ -2113,8 +2105,8 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                           <button
                             onClick={() => setSelectedCaseIdx(idx)}
                             className={`px-3.5 py-1.5 rounded-lg text-xs font-mono font-medium flex items-center gap-1.5 transition-all cursor-pointer ${selectedCaseIdx === idx
-                                ? 'bg-[#3f3f46] text-white shadow-xs'
-                                : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]'
+                              ? 'bg-[#3f3f46] text-white shadow-xs'
+                              : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]'
                               }`}
                           >
                             <span>{tc.name}</span>
@@ -2384,8 +2376,8 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                                 key={idx}
                                 onClick={() => setExecResult({ ...execResult, selectedResultCaseIdx: idx })}
                                 className={`px-3 py-1.5 rounded-lg text-xs font-mono font-medium flex items-center gap-1.5 transition-all cursor-pointer ${execResult.selectedResultCaseIdx === idx
-                                    ? 'bg-[#3f3f46] text-white shadow-xs'
-                                    : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]'
+                                  ? 'bg-[#3f3f46] text-white shadow-xs'
+                                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]'
                                   }`}
                               >
                                 <span className={`w-2 h-2 rounded-full ${c.passed ? 'bg-emerald-400' : 'bg-rose-400'}`} />
@@ -2466,8 +2458,8 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                                           Output
                                         </span>
                                         <div className={`p-3 rounded-xl font-mono text-xs whitespace-pre overflow-x-auto border ${sc.passed
-                                            ? 'bg-[#27272a] text-emerald-400 border-zinc-800'
-                                            : 'bg-[#27272a] text-rose-300 border-rose-900/60'
+                                          ? 'bg-[#27272a] text-emerald-400 border-zinc-800'
+                                          : 'bg-[#27272a] text-rose-300 border-rose-900/60'
                                           }`}>
                                           {sc.actualOutput}
                                         </div>
@@ -2636,10 +2628,10 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                           <span className="text-xs font-bold text-slate-800">{p.title}</span>
                           <span
                             className={`text-[10px] font-mono font-black uppercase px-2 py-0.5 rounded ${p.difficulty === 'Beginner'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : p.difficulty === 'Intermediate'
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-purple-100 text-purple-800'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : p.difficulty === 'Intermediate'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-purple-100 text-purple-800'
                               }`}
                           >
                             {p.difficulty}

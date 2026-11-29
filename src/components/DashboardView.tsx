@@ -1105,7 +1105,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* =====================================================================
           1. HEADER: GREETING & CONTEXT
           ===================================================================== */}
-      <div className="border-b border-slate-200/80 pb-5">
+      <div className="border-b border-slate-200/80 pb-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <span className="text-xs font-mono font-bold uppercase tracking-widest text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
@@ -1122,6 +1122,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <p className="text-xs sm:text-sm text-slate-600 font-medium">
             Live algorithmic progress, gamified Elo rating, and real performance metrics synced with Supabase.
           </p>
+        </div>
+
+        {/* Right side aligned with "Welcome back, {name}": Choose Starting Level Button */}
+        <div className="flex items-center gap-3 flex-shrink-0">
+          <button
+            onClick={() => setShowChooseLevelModal(true)}
+            className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-600 hover:to-teal-700 text-white font-mono font-bold text-xs flex items-center gap-2 shadow-md shadow-emerald-500/25 transition-all cursor-pointer hover:scale-[1.02] active:scale-[0.98] border border-emerald-400/40"
+            title="Click to choose your starting level and take the diagnostic assessment"
+          >
+            <Sparkles className="w-4 h-4 text-emerald-100" />
+            <span>{safeData.diagnosticCompleted ? safeData.levelBadge : '✨ Choose Starting Level'}</span>
+          </button>
         </div>
       </div>
 

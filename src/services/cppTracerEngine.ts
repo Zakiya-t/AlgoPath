@@ -5,6 +5,13 @@
 // Pointers, Dynamic Heap Nodes, Stdout Stream, Line Execution Arrows
 // =========================================================================
 
+export interface PointerMarker {
+  varName: string;
+  targetIndex: number;
+  label?: string;
+  color?: string;
+}
+
 export interface VisualVariable {
   name: string;
   type: string;
@@ -18,6 +25,7 @@ export interface VisualVariable {
   highlightIndices?: number[];
   elementType?: string;
   capacity?: number;
+  pointerMarkers?: PointerMarker[];
 }
 
 export interface HeapObject {
@@ -62,60 +70,84 @@ export interface TraceStep {
  * Simulates user C++ code and produces Python Tutor-compatible step frames.
  */
 export function traceCppCode(rawCode: string, stdin: string = ''): TraceStep[] {
-  const rawLines = rawCode.split('\n');
-  const totalLines = rawLines.length;
+  const lines = rawCode.split('\n');
+  const lineInfos = lines.map((text, idx) => {
+    // Strip comments while preserving clean code and line numbers
+    let codePart = text;
+    const commentIdx = text.indexOf('//');
+    if (commentIdx >= 0) codePart = text.substring(0, commentIdx);
+    return {
+      lineNum: idx + 1,
+      raw: text,
+      clean: codePart.trim()
+    };
+  });
 
-  // Split stdin into token queue for cin >>
-  const cleanStdin = (stdin || '')
+  // Tokenize standard input (cin >>)
+  const stdinClean = (stdin || '')
     .replace(/\\r\\n/g, ' ')
     .replace(/\\n/g, ' ')
     .replace(/\\t/g, ' ')
     .replace(/\r\n/g, ' ')
     .replace(/\n/g, ' ');
-  const stdinTokens = cleanStdin.trim().split(/\s+/).filter(Boolean);
+  const stdinTokens = stdinClean.trim().split(/\s+/).filter(Boolean);
   let stdinIdx = 0;
 
-  function nextStdinToken(): string {
+  function nextInt(): number {
     if (stdinIdx < stdinTokens.length) {
-      return stdinTokens[stdinIdx++];
+      const val = parseInt(stdinTokens[stdinIdx++], 10);
+      return isNaN(val) ? 0 : val;
     }
-    return '0';
+    return 0;
   }
 
-  // Pre-scan lines to find line numbers of interesting constructs
-  const lineInfos: { lineNum: number; text: string; trimmed: string }[] = rawLines.map((l, i) => ({
-    lineNum: i + 1,
-    text: l,
-    trimmed: l.trim()
-  }));
-
-  const mainLineIdx = lineInfos.findIndex((l) => l.trimmed.includes('main(') || l.trimmed.includes('main ()'));
-  const startLine = mainLineIdx >= 0 ? lineInfos[mainLineIdx].lineNum : 1;
-
-  // Local Memory State
-  const variables: Map<string, VisualVariable> = new Map();
+  // Memory Environment
+  const vars: Map<string, VisualVariable> = new Map();
   const heap: Map<string, HeapObject> = new Map();
   let accumulatedStdout = '';
   const steps: TraceStep[] = [];
-  const MAX_STEPS = 120; // safe bounded step limit
+  const MAX_STEPS = 160;
 
-  function snapshotStep(executedLine: number, nextLine: number, explanation: string, structureType: TraceStep['structureType'] = 'basic') {
+  function snapshot(
+    execLine: number,
+    nextLine: number,
+    explanation: string,
+    structureType: TraceStep['structureType'] = 'basic'
+  ) {
     if (steps.length >= MAX_STEPS) return;
 
-    // Clone stack variables
-    const varsClone: VisualVariable[] = [];
-    for (const [, v] of variables.entries()) {
-      varsClone.push({
+    const varsCopy: VisualVariable[] = [];
+    for (const [, v] of vars.entries()) {
+      let detectedMarkers: PointerMarker[] = [];
+      if ((v.isArray || v.isVector) && v.arrayElements) {
+        for (const [otherName, otherVar] of vars.entries()) {
+          if (otherName !== v.name && typeof otherVar.value === 'number') {
+            const idxVal = otherVar.value;
+            if (idxVal >= 0 && idxVal < v.arrayElements.length) {
+              const isCommonPointer = /^(i|j|k|l|r|left|right|mid|start|end|low|high|ptr|idx|head|tail|p|cur|minIdx|maxIdx)$/i.test(otherName);
+              if (isCommonPointer) {
+                detectedMarkers.push({
+                  varName: otherName,
+                  targetIndex: idxVal,
+                  label: `${otherName}=${idxVal}`
+                });
+              }
+            }
+          }
+        }
+      }
+
+      varsCopy.push({
         ...v,
         arrayElements: v.arrayElements ? [...v.arrayElements] : undefined,
-        highlightIndices: v.highlightIndices ? [...v.highlightIndices] : undefined
+        highlightIndices: v.highlightIndices ? [...v.highlightIndices] : undefined,
+        pointerMarkers: detectedMarkers.length > 0 ? detectedMarkers : undefined
       });
     }
 
-    // Clone heap objects
-    const heapClone: HeapObject[] = [];
+    const heapCopy: HeapObject[] = [];
     for (const [, h] of heap.entries()) {
-      heapClone.push({
+      heapCopy.push({
         ...h,
         fields: h.fields.map((f) => ({ ...f }))
       });
@@ -124,105 +156,154 @@ export function traceCppCode(rawCode: string, stdin: string = ''): TraceStep[] {
     steps.push({
       stepNumber: steps.length + 1,
       totalSteps: 0,
-      executedLine,
-      nextLine,
+      executedLine: execLine,
+      nextLine: Math.max(1, Math.min(nextLine, lines.length)),
       stdout: accumulatedStdout,
       stackFrames: [
         {
           name: 'main',
           address: '0x7ffd0000',
-          variables: varsClone
+          variables: varsCopy
         }
       ],
-      heapObjects: heapClone,
+      heapObjects: heapCopy,
       explanation,
       structureType
     });
   }
 
-  // Step 1: Program Entry
-  snapshotStep(startLine, startLine + 1, 'Program execution starts at main(). Stack frame allocated for main().');
+  // Expression Evaluator
+  function evalExpr(expr: string): any {
+    let s = expr.trim().replace(/;$/, '');
+    if (!s) return 0;
 
-  // Let's check for Linked List code pattern
+    // Number literal
+    if (!isNaN(Number(s))) return Number(s);
+
+    // Boolean literals
+    if (s === 'true') return true;
+    if (s === 'false') return false;
+
+    // Custom helper read_int()
+    if (s.includes('read_int()')) {
+      return nextInt();
+    }
+
+    // std::min(a, b) or min(a, b)
+    const minMatch = s.match(/(?:std::)?min\s*\(([^,]+),\s*([^)]+)\)/);
+    if (minMatch) {
+      return Math.min(Number(evalExpr(minMatch[1])), Number(evalExpr(minMatch[2])));
+    }
+
+    // std::max(a, b) or max(a, b)
+    const maxMatch = s.match(/(?:std::)?max\s*\(([^,]+),\s*([^)]+)\)/);
+    if (maxMatch) {
+      return Math.max(Number(evalExpr(maxMatch[1])), Number(evalExpr(maxMatch[2])));
+    }
+
+    // Array / Vector methods: arr.size(), arr.empty()
+    const sizeMatch = s.match(/([a-zA-Z_]\w*)\.size\(\)/);
+    if (sizeMatch) {
+      const arrName = sizeMatch[1];
+      const arr = vars.get(arrName);
+      if (arr && arr.arrayElements) {
+        return arr.arrayElements.length;
+      }
+      return 0;
+    }
+
+    const emptyMatch = s.match(/([a-zA-Z_]\w*)\.empty\(\)/);
+    if (emptyMatch) {
+      const arrName = emptyMatch[1];
+      const arr = vars.get(arrName);
+      if (arr && arr.arrayElements) {
+        return arr.arrayElements.length === 0;
+      }
+      return true;
+    }
+
+    // Array / Vector access: arr[i] or arr[0] or a[i - 1]
+    const arrAccess = s.match(/([a-zA-Z_]\w*)\s*\[([^\]]+)\]/);
+    if (arrAccess) {
+      const arrName = arrAccess[1];
+      const idxVal = Number(evalExpr(arrAccess[2]));
+      const arr = vars.get(arrName);
+      if (arr && arr.arrayElements && idxVal >= 0 && idxVal < arr.arrayElements.length) {
+        return arr.arrayElements[idxVal];
+      }
+      return 0;
+    }
+
+    // Binary operations: +, -, *, /, %
+    if (s.includes(' - ') || /^[a-zA-Z_]\w*\s*-\s*\d+$/.test(s)) {
+      const parts = s.split('-');
+      return Number(evalExpr(parts[0])) - Number(evalExpr(parts[1]));
+    }
+    if (s.includes(' + ') || /^[a-zA-Z_]\w*\s*\+\s*\d+$/.test(s)) {
+      const parts = s.split('+');
+      return Number(evalExpr(parts[0])) + Number(evalExpr(parts[1]));
+    }
+    if (s.includes(' * ')) {
+      const parts = s.split('*');
+      return Number(evalExpr(parts[0])) * Number(evalExpr(parts[1]));
+    }
+    if (s.includes(' / ')) {
+      const parts = s.split('/');
+      const r = Number(evalExpr(parts[1]));
+      return r !== 0 ? Math.floor(Number(evalExpr(parts[0])) / r) : 0;
+    }
+    if (s.includes(' % ')) {
+      const parts = s.split('%');
+      const r = Number(evalExpr(parts[1]));
+      return r !== 0 ? Number(evalExpr(parts[0])) % r : 0;
+    }
+
+    // Variable lookup
+    if (vars.has(s)) {
+      return vars.get(s)!.value;
+    }
+
+    return s;
+  }
+
+  // Condition Evaluator
+  function evalCond(cond: string): boolean {
+    let c = cond.trim();
+    if (c.startsWith('(') && c.endsWith(')')) {
+      c = c.substring(1, c.length - 1).trim();
+    }
+
+    if (c.includes('!=')) {
+      const [l, r] = c.split('!=').map(evalExpr);
+      return l !== r;
+    }
+    if (c.includes('==')) {
+      const [l, r] = c.split('==').map(evalExpr);
+      return l === r;
+    }
+    if (c.includes('<=') && !c.includes('<<')) {
+      const [l, r] = c.split('<=').map(evalExpr);
+      return Number(l) <= Number(r);
+    }
+    if (c.includes('>=') && !c.includes('>>')) {
+      const [l, r] = c.split('>=').map(evalExpr);
+      return Number(l) >= Number(r);
+    }
+    if (c.includes('<') && !c.includes('<<')) {
+      const [l, r] = c.split('<').map(evalExpr);
+      return Number(l) < Number(r);
+    }
+    if (c.includes('>') && !c.includes('>>')) {
+      const [l, r] = c.split('>').map(evalExpr);
+      return Number(l) > Number(r);
+    }
+
+    const single = evalExpr(c);
+    return Boolean(single && single !== 0);
+  }
+
+  // Linked list special handling
   const isLinkedList = /struct\s+Node|class\s+Node|Node\s*\*/.test(rawCode);
-  // Check for Stack / Queue STL pattern
-  const isStackSTL = /stack\s*<\s*\w+\s*>/.test(rawCode);
-  const isQueueSTL = /queue\s*<\s*\w+\s*>/.test(rawCode);
-
-  // -------------------------------------------------------------------------
-  // SPECIALIZED HIGH-FIDELITY TRACING FOR COMMON DSA STRUCTURES
-  // -------------------------------------------------------------------------
-
-  if (isStackSTL) {
-    const elements: number[] = [];
-
-    lineInfos.forEach((info) => {
-      if (steps.length >= MAX_STEPS) return;
-      const pushMatch = info.trimmed.match(/(\w+)\.push\s*\(\s*([^)]+)\s*\)/);
-      const popMatch = info.trimmed.match(/(\w+)\.pop\s*\(\s*\)/);
-
-      if (pushMatch) {
-        const val = parseInt(pushMatch[2].trim(), 10) || 0;
-        elements.push(val);
-        variables.set('stack_size', { name: 'size', type: 'int', value: elements.length });
-        variables.set('top_element', { name: 'top', type: 'int', value: val });
-        snapshotStep(info.lineNum, info.lineNum + 1, `Pushed ${val} onto stack. Top is now ${val}.`, 'stack');
-      } else if (popMatch) {
-        if (elements.length > 0) {
-          const popped = elements.pop();
-          accumulatedStdout += `Popped: ${popped}\n`;
-          variables.set('stack_size', { name: 'size', type: 'int', value: elements.length });
-          variables.set('top_element', {
-            name: 'top',
-            type: 'int',
-            value: elements.length > 0 ? elements[elements.length - 1] : '<empty>'
-          });
-          snapshotStep(info.lineNum, info.lineNum + 1, `Popped ${popped} from stack following LIFO.`, 'stack');
-        }
-      }
-    });
-
-    if (steps.length > 1) {
-      steps.forEach((s) => (s.totalSteps = steps.length));
-      return steps;
-    }
-  }
-
-  if (isQueueSTL) {
-    const elements: number[] = [];
-
-    lineInfos.forEach((info) => {
-      if (steps.length >= MAX_STEPS) return;
-      const pushMatch = info.trimmed.match(/(\w+)\.push\s*\(\s*([^)]+)\s*\)/);
-      const popMatch = info.trimmed.match(/(\w+)\.pop\s*\(\s*\)/);
-
-      if (pushMatch) {
-        const val = parseInt(pushMatch[2].trim(), 10) || 0;
-        elements.push(val);
-        variables.set('queue_size', { name: 'size', type: 'int', value: elements.length });
-        variables.set('front_element', { name: 'front', type: 'int', value: elements[0] });
-        snapshotStep(info.lineNum, info.lineNum + 1, `Enqueued ${val} at rear of queue. Total = ${elements.length}.`, 'queue');
-      } else if (popMatch) {
-        if (elements.length > 0) {
-          const popped = elements.shift();
-          accumulatedStdout += `Dequeued: ${popped}\n`;
-          variables.set('queue_size', { name: 'size', type: 'int', value: elements.length });
-          variables.set('front_element', {
-            name: 'front',
-            type: 'int',
-            value: elements.length > 0 ? elements[0] : '<empty>'
-          });
-          snapshotStep(info.lineNum, info.lineNum + 1, `Dequeued ${popped} from front of queue following FIFO.`, 'queue');
-        }
-      }
-    });
-
-    if (steps.length > 1) {
-      steps.forEach((s) => (s.totalSteps = steps.length));
-      return steps;
-    }
-  }
-
   if (isLinkedList) {
     const nodeValMatches = [...rawCode.matchAll(/new\s+Node\s*(?:\{|\()\s*(-?\d+)/g)];
     const nodeVals = nodeValMatches.map((m) => parseInt(m[1], 10));
@@ -234,12 +315,15 @@ export function traceCppCode(rawCode: string, stdin: string = ''): TraceStep[] {
       nodesList.push({ id: `node_${idx}`, val: v, addr, nextAddr: null });
     });
 
-    // Link them up
     for (let i = 0; i < nodesList.length; i++) {
       if (i < nodesList.length - 1) {
         nodesList[i].nextAddr = nodesList[i + 1].addr;
       }
     }
+
+    const mainIdx = lineInfos.findIndex((l) => l.clean.includes('main(') || l.clean.includes('main ()'));
+    const startLine = mainIdx >= 0 ? lineInfos[mainIdx].lineNum : 1;
+    snapshot(startLine, startLine + 1, 'Program begins execution at main(). Stack frame allocated.', 'linked_list');
 
     nodesList.forEach((n, idx) => {
       heap.set(n.id, {
@@ -253,7 +337,7 @@ export function traceCppCode(rawCode: string, stdin: string = ''): TraceStep[] {
         ]
       });
 
-      variables.set('head', {
+      vars.set('head', {
         name: 'head',
         type: 'Node*',
         value: nodesList[0].addr,
@@ -262,7 +346,7 @@ export function traceCppCode(rawCode: string, stdin: string = ''): TraceStep[] {
         memoryAddress: '0x7ffd10'
       });
 
-      variables.set('curr', {
+      vars.set('curr', {
         name: 'curr',
         type: 'Node*',
         value: n.addr,
@@ -271,7 +355,7 @@ export function traceCppCode(rawCode: string, stdin: string = ''): TraceStep[] {
         memoryAddress: '0x7ffd18'
       });
 
-      snapshotStep(startLine + idx + 1, startLine + idx + 2, `Allocated Node(val: ${n.val}) at heap address ${n.addr}.`, 'linked_list');
+      snapshot(startLine + idx + 1, startLine + idx + 2, `Allocated Node(val: ${n.val}) at heap address ${n.addr}.`, 'linked_list');
     });
 
     if (steps.length > 1) {
@@ -280,455 +364,501 @@ export function traceCppCode(rawCode: string, stdin: string = ''): TraceStep[] {
     }
   }
 
-  // -------------------------------------------------------------------------
-  // GENERAL INTERPRETER SIMULATOR FOR ARRAYS, VECTORS, LOOPS, CIN, COUT
-  // -------------------------------------------------------------------------
+  // Find main() function
+  const mainIdx = lineInfos.findIndex((l) => l.clean.includes('main(') || l.clean.includes('main ()'));
+  let curIdx = mainIdx >= 0 ? mainIdx : 0;
 
-  let currentLineIdx = mainLineIdx >= 0 ? mainLineIdx + 1 : 0;
+  // Step-by-step main execution loop
+  while (curIdx < lineInfos.length && steps.length < MAX_STEPS) {
+    const info = lineInfos[curIdx];
+    const lineNum = info.lineNum;
+    const text = info.clean;
 
-  while (currentLineIdx < lineInfos.length && steps.length < MAX_STEPS) {
-    const current = lineInfos[currentLineIdx];
-    const lineNum = current.lineNum;
-    const text = current.trimmed;
-
-    // Skip empty lines, comments, #include, using namespace
-    if (
-      !text ||
-      text.startsWith('//') ||
-      text.startsWith('/*') ||
-      text.startsWith('*') ||
-      text.startsWith('#') ||
-      text.startsWith('using ') ||
-      text === '{' ||
-      text === '}'
-    ) {
-      currentLineIdx++;
+    // Skip empty lines, standalone braces, comments, include headers
+    if (!text || text === '{' || text === '}' || text.startsWith('#') || text.startsWith('using ')) {
+      curIdx++;
       continue;
     }
 
-    // 1. Array declaration: int a[] = {1, 1, 2, 2, 3, 4, 4, 5};
-    const arrInitMatch = text.match(/(int|long\s+long|double|float|char)\s+([a-zA-Z_]\w*)\s*\[\s*\]\s*=\s*\{([^}]+)\};?/);
-    if (arrInitMatch) {
-      const elemType = arrInitMatch[1];
-      const arrName = arrInitMatch[2];
-      const rawVals = arrInitMatch[3].split(',').map((s) => s.trim()).filter(Boolean);
-      const elements = rawVals.map((v) => (isNaN(Number(v)) ? v : Number(v)));
+    // 1. main() entry
+    if (text.includes('main(') || text.includes('main ()')) {
+      snapshot(lineNum, lineNum + 1, 'Program execution starts at main(). Stack frame allocated.');
+      curIdx++;
+      continue;
+    }
 
-      variables.set(arrName, {
-        name: arrName,
+    // 2. IO speedups: ios::sync_with_stdio(false); or cin.tie(nullptr);
+    if (text.includes('sync_with_stdio') || text.includes('cin.tie')) {
+      snapshot(lineNum, lineNum + 1, 'Synchronizing fast standard I/O streams.');
+      curIdx++;
+      continue;
+    }
+
+    // 3. cin inside conditionals: if (!(cin >> n)) return 0;
+    if (text.includes('cin >>') && text.startsWith('if')) {
+      const matchTarget = text.match(/cin\s*>>\s*([a-zA-Z_]\w*)/);
+      if (matchTarget) {
+        const varName = matchTarget[1];
+        const val = nextInt();
+        vars.set(varName, { name: varName, type: 'int', value: val });
+        snapshot(lineNum, lineNum + 1, `cin >> ${varName}: Read ${val} from standard input stream.`);
+      }
+      curIdx++;
+      continue;
+    }
+
+    // 4. Standalone cin >> operations: cin >> n; or cin >> a >> b;
+    if (text.startsWith('cin >>') || text.includes('cin >>')) {
+      const targets = text.replace(/^.*cin\s*>>\s*/, '').split('>>').map((s) => s.trim().replace(/;$/, ''));
+      for (const target of targets) {
+        const arrAccess = target.match(/([a-zA-Z_]\w*)\s*\[([^\]]+)\]/);
+        if (arrAccess) {
+          const arrName = arrAccess[1];
+          const idxVal = Number(evalExpr(arrAccess[2]));
+          const val = nextInt();
+          const arr = vars.get(arrName);
+          if (arr && arr.arrayElements) {
+            arr.arrayElements[idxVal] = val;
+            arr.highlightIndices = [idxVal];
+          }
+          snapshot(lineNum, lineNum + 1, `cin >> ${arrName}[${idxVal}]: Read ${val} into array element.`);
+        } else {
+          const val = nextInt();
+          if (vars.has(target)) {
+            vars.get(target)!.value = val;
+          } else {
+            vars.set(target, { name: target, type: 'int', value: val });
+          }
+          snapshot(lineNum, lineNum + 1, `cin >> ${target}: Read ${val} from standard input.`);
+        }
+      }
+      curIdx++;
+      continue;
+    }
+
+    // 5. Vector declaration: vector<long long> arr(n); or vector<int> arr = {...};
+    const vecDecl = text.match(/^vector\s*<\s*(long\s+long|int|double|float)\s*>\s*([a-zA-Z_]\w*)(?:\s*\(\s*([^)]+)\s*\)|\s*=\s*\{([^}]+)\})?;?/);
+    if (vecDecl) {
+      const elemType = vecDecl[1].trim();
+      const name = vecDecl[2].trim();
+      const sizeExpr = vecDecl[3];
+      const inlineVals = vecDecl[4];
+
+      let elements: any[] = [];
+      let capacity = 5;
+
+      if (inlineVals) {
+        elements = inlineVals.split(',').map((x) => Number(evalExpr(x.trim())));
+        capacity = elements.length;
+      } else if (sizeExpr) {
+        const rawSize = evalExpr(sizeExpr);
+        capacity = isNaN(Number(rawSize)) ? 5 : Math.max(1, Math.min(Number(rawSize), 50));
+        elements = new Array(capacity).fill(0);
+      } else {
+        elements = [0, 0, 0, 0, 0];
+      }
+
+      vars.set(name, {
+        name,
+        type: `vector<${elemType} int>`,
+        elementType: elemType,
+        value: elements,
+        isArray: true,
+        isVector: true,
+        arrayElements: elements,
+        capacity
+      });
+      snapshot(lineNum, lineNum + 1, `Allocated vector<${elemType}> ${name} with capacity ${capacity}.`, 'vector');
+      curIdx++;
+      continue;
+    }
+
+    // 6. C-style Array declaration: int arr[] = {1, 2, 3};
+    const arrDecl = text.match(/^(int|long\s+long|double|float|char)\s+([a-zA-Z_]\w*)\s*\[\s*\]\s*=\s*\{([^}]+)\};?/);
+    if (arrDecl) {
+      const elemType = arrDecl[1].trim();
+      const name = arrDecl[2].trim();
+      const elements = arrDecl[3].split(',').map((x) => Number(evalExpr(x.trim())));
+      vars.set(name, {
+        name,
         type: `${elemType}[]`,
         elementType: elemType,
         value: elements,
         isArray: true,
-        arrayElements: [...elements],
-        capacity: elements.length,
-        memoryAddress: '0x7ffd10'
+        arrayElements: elements,
+        capacity: elements.length
       });
-
-      snapshotStep(lineNum, lineNum + 1, `Initialized array ${arrName}[${elements.length}] in contiguous stack memory.`, 'array');
-      currentLineIdx++;
+      snapshot(lineNum, lineNum + 1, `Initialized array ${name}[${elements.length}] in stack memory.`, 'array');
+      curIdx++;
       continue;
     }
 
-    // 2. Vector declaration: vector<long long> arr(n); or vector<int> nums = {...};
-    const vectorMatch = text.match(/vector\s*<\s*(int|long\s+long|double|float)\s*>\s*([a-zA-Z_]\w*)(?:\(([^)]+)\)|\s*=\s*\{([^}]+)\})?;?/);
-    if (vectorMatch) {
-      const elemType = vectorMatch[1].trim();
-      const vecName = vectorMatch[2];
-      let elements: any[] = [];
-
-      if (vectorMatch[4]) {
-        elements = vectorMatch[4].split(',').map((x) => Number(x.trim()));
-      } else if (vectorMatch[3]) {
-        const sizeArg = vectorMatch[3].trim();
-        const sizeVal = variables.has(sizeArg) ? Number(variables.get(sizeArg)?.value) : parseInt(sizeArg, 10) || 5;
-        elements = new Array(Math.min(sizeVal, 20)).fill(0);
-      } else {
-        elements = [10, 4, 8, -2, 15];
-      }
-
-      variables.set(vecName, {
-        name: vecName,
-        type: `vector<${elemType}>`,
-        elementType: elemType,
-        value: elements,
-        isVector: true,
-        isArray: true,
-        arrayElements: [...elements],
-        capacity: elements.length,
-        memoryAddress: '0x10a200'
+    // 7. Scalar declaration: int n = read_int(); or long long minVal = arr[0]; or int i = 0;
+    const scalarDecl = text.match(/^(int|long\s+long|double|float|size_t|bool|char)\s+([a-zA-Z_]\w*)\s*(?:=\s*([^;]+))?;?/);
+    if (scalarDecl && !scalarDecl[2].includes('[')) {
+      const type = scalarDecl[1].trim();
+      const name = scalarDecl[2].trim();
+      const expr = scalarDecl[3];
+      const val = expr ? evalExpr(expr) : 0;
+      vars.set(name, {
+        name,
+        type: type === 'long long' ? 'long long' : type,
+        value: val
       });
-
-      snapshotStep(lineNum, lineNum + 1, `Allocated vector<${elemType}> ${vecName} with capacity ${elements.length}.`, 'vector');
-      currentLineIdx++;
+      snapshot(lineNum, lineNum + 1, `Declared variable ${name} = ${val}.`);
+      curIdx++;
       continue;
     }
 
-    // 3. Scalar variable declaration / assignment:
-    // e.g. int size = 8; or int n; or long long min_val = arr[0];
-    const scalarDeclMatch = text.match(/(?:int|long\s+long|double|float|size_t|bool)\s+([a-zA-Z_]\w*)(?:\s*=\s*([^;]+))?;?/);
-    if (scalarDeclMatch && !text.includes('(') && !text.includes('[')) {
-      const varName = scalarDeclMatch[1];
-      const rawExpr = scalarDeclMatch[2]?.trim();
-      let val: any = 0;
+    // 8. For loop: for (int i = 0; i < n; i++) { ... }
+    const forMatch = text.match(/^for\s*\(\s*(?:(?:int|size_t)\s+)?([a-zA-Z_]\w*)\s*=\s*([^;]+);\s*([^;]+);\s*([^)]+)\)/);
+    if (forMatch) {
+      const loopVar = forMatch[1];
+      const startVal = Number(evalExpr(forMatch[2]));
+      const condExpr = forMatch[3];
+      const stepExpr = forMatch[4];
 
-      if (rawExpr) {
-        val = evaluateSimpleExpr(rawExpr, variables);
-      }
+      vars.set(loopVar, { name: loopVar, type: 'int', value: startVal });
+      snapshot(lineNum, lineNum + 1, `for loop entry: initialized ${loopVar} = ${startVal}.`);
 
-      variables.set(varName, {
-        name: varName,
-        type: text.startsWith('long') ? 'long long' : text.startsWith('double') ? 'double' : 'int',
-        value: val,
-        memoryAddress: `0x7ffd${(variables.size * 8).toString(16).padStart(2, '0')}`
-      });
+      // Find block boundaries
+      let bodyStart = curIdx + 1;
+      let bodyEnd = bodyStart;
+      let depth = 0;
+      let foundBrace = false;
 
-      snapshotStep(lineNum, lineNum + 1, `Declared variable ${varName} = ${val}.`);
-      currentLineIdx++;
-      continue;
-    }
-
-    // 4. cin >> operations: cin >> n; or cin >> arr[i];
-    const cinMatch = text.match(/cin\s*>>\s*([^;]+);?/);
-    if (cinMatch) {
-      const targets = cinMatch[1].split('>>').map((s) => s.trim());
-      for (const target of targets) {
-        const token = nextStdinToken();
-        const numVal = isNaN(Number(token)) ? token : Number(token);
-
-        // Check if target is arr[i]
-        const arrIdxMatch = target.match(/([a-zA-Z_]\w*)\s*\[([^\]]+)\]/);
-        if (arrIdxMatch) {
-          const arrName = arrIdxMatch[1];
-          const idxExpr = arrIdxMatch[2].trim();
-          const idxVal = variables.has(idxExpr) ? Number(variables.get(idxExpr)?.value) : parseInt(idxExpr, 10) || 0;
-
-          if (variables.has(arrName)) {
-            const arrVar = variables.get(arrName)!;
-            if (arrVar.arrayElements) {
-              arrVar.arrayElements[idxVal] = numVal;
-              arrVar.value = [...arrVar.arrayElements];
-              arrVar.highlightIndices = [idxVal];
-            }
+      for (let i = curIdx; i < lineInfos.length; i++) {
+        if (lineInfos[i].clean.includes('{')) {
+          depth++;
+          foundBrace = true;
+        }
+        if (lineInfos[i].clean.includes('}')) {
+          depth--;
+          if (foundBrace && depth === 0) {
+            bodyEnd = i;
+            break;
           }
-          snapshotStep(lineNum, lineNum + 1, `cin >> ${arrName}[${idxVal}]: Read ${numVal} from standard input.`, 'array');
-        } else {
-          // Plain variable
-          if (variables.has(target)) {
-            variables.get(target)!.value = numVal;
-          } else {
-            variables.set(target, {
-              name: target,
-              type: 'int',
-              value: numVal,
-              memoryAddress: `0x7ffd${(variables.size * 8).toString(16).padStart(2, '0')}`
-            });
-          }
-          snapshotStep(lineNum, lineNum + 1, `cin >> ${target}: Read ${numVal} from standard input into variable ${target}.`);
         }
       }
-      currentLineIdx++;
-      continue;
-    }
 
-    // 5. cout << operations: cout << a[0] << " "; or cout << min_val << " " << max_val << "\n";
-    if (text.startsWith('cout') || text.includes('cout <<') || text.includes('cout<<')) {
-      const outputChunk = simulateCout(text, variables);
-      accumulatedStdout += outputChunk;
+      // Loop execution
+      let curVal = startVal;
+      let iter = 0;
+      const MAX_ITERS = 30;
 
-      snapshotStep(lineNum, lineNum + 1, `cout <<: Printed "${outputChunk.replace(/\n/g, '\\n')}" to standard output.`);
-      currentLineIdx++;
-      continue;
-    }
+      while (iter < MAX_ITERS && steps.length < MAX_STEPS) {
+        vars.set(loopVar, { name: loopVar, type: 'int', value: curVal });
 
-    // 6. For loop: for(int i = 1; i < size; i++) or for(int i = 0; i < n; i++)
-    const forLoopMatch = text.match(/for\s*\(\s*(?:int\s+)?([a-zA-Z_]\w*)\s*=\s*([^;]+);\s*([^;]+);\s*([^)]+)\)/);
-    if (forLoopMatch) {
-      const loopVar = forLoopMatch[1];
-      const startVal = evaluateSimpleExpr(forLoopMatch[2].trim(), variables);
-      const condExpr = forLoopMatch[3].trim();
-      const stepExpr = forLoopMatch[4].trim();
-
-      // Find block range
-      const bodyLines = extractLoopBody(lineInfos, currentLineIdx);
-
-      // Initialize loop variable
-      variables.set(loopVar, {
-        name: loopVar,
-        type: 'int',
-        value: startVal,
-        memoryAddress: `0x7ffd${(variables.size * 8).toString(16).padStart(2, '0')}`
-      });
-
-      snapshotStep(lineNum, lineNum + 1, `Entering for loop: initialized ${loopVar} = ${startVal}.`);
-
-      let currentLoopVal = startVal;
-      let iterationCount = 0;
-      const MAX_LOOP_ITERS = 14;
-
-      while (iterationCount < MAX_LOOP_ITERS && steps.length < MAX_STEPS) {
-        // Evaluate condition
-        const condPassed = evaluateCondition(condExpr, variables);
-        if (!condPassed) {
-          snapshotStep(lineNum, bodyLines.endLine + 1, `Loop condition (${condExpr}) evaluated to false (${currentLoopVal}). Exiting loop.`);
+        if (!evalCond(condExpr)) {
+          snapshot(lineNum, lineInfos[bodyEnd].lineNum + 1, `Loop condition (${condExpr}) is false for ${loopVar} = ${curVal}. Exiting loop.`);
           break;
         }
 
-        // Execute body lines
-        for (let bIdx = bodyLines.startIdx; bIdx <= bodyLines.endIdx; bIdx++) {
-          if (steps.length >= MAX_STEPS) break;
-          const bLine = lineInfos[bIdx];
-          const bText = bLine.trimmed;
+        // Loop header step
+        snapshot(lineNum, lineInfos[bodyStart].lineNum, `Loop iteration: ${loopVar} = ${curVal}.`);
 
+        // Execute body lines
+        for (let b = bodyStart; b <= bodyEnd; b++) {
+          if (steps.length >= MAX_STEPS) break;
+          const bInfo = lineInfos[b];
+          const bText = bInfo.clean;
           if (!bText || bText === '{' || bText === '}') continue;
 
-          // Inside loop: If statement
-          // e.g. if(a[i] != a[i - 1]) or if (arr[i] < min_val)
-          if (bText.startsWith('if')) {
-            const ifMatch = bText.match(/if\s*\(([^)]+)\)/);
-            if (ifMatch) {
-              const ifCond = ifMatch[1].trim();
-              const ifPassed = evaluateCondition(ifCond, variables);
+          // cin >> arr[i]; inside loop
+          const cinArrMatch = bText.match(/cin\s*>>\s*([a-zA-Z_]\w*)\s*\[([^\]]+)\]/);
+          if (cinArrMatch) {
+            const arrName = cinArrMatch[1];
+            const idxVal = Number(evalExpr(cinArrMatch[2]));
+            const val = nextInt();
+            const arr = vars.get(arrName);
+            if (arr && arr.arrayElements) {
+              arr.arrayElements[idxVal] = val;
+              arr.highlightIndices = [idxVal];
+            }
+            snapshot(bInfo.lineNum, bInfo.lineNum + 1, `cin >> ${arrName}[${idxVal}]: Read ${val}.`, 'vector');
+            continue;
+          }
 
-              if (ifPassed) {
-                snapshotStep(bLine.lineNum, bLine.lineNum + 1, `Condition (${ifCond}) is TRUE for ${loopVar} = ${currentLoopVal}. Executing branch.`);
-                // If single-line body or next line
-                if (bText.includes('min_val =') || bText.includes('minVal =') || bText.includes('cout')) {
-                  executeSimpleStatement(bText.substring(bText.indexOf(')') + 1), bLine.lineNum, variables, () => accumulatedStdout, (out) => (accumulatedStdout += out), snapshotStep);
+          // if statement inside loop
+          // e.g. if (arr[i] < minVal) minVal = arr[i];
+          const ifMatch = bText.match(/if\s*\(([^)]+)\)\s*(.*)/);
+          if (ifMatch) {
+            const ifCond = ifMatch[1];
+            const ifBody = ifMatch[2].trim();
+            const passed = evalCond(ifCond);
+
+            if (passed) {
+              if (ifBody) {
+                const assignMatch = ifBody.match(/([a-zA-Z_]\w*)\s*=\s*([^;]+);?/);
+                if (assignMatch) {
+                  const lhs = assignMatch[1].trim();
+                  const rhs = assignMatch[2].trim();
+                  const rhsVal = evalExpr(rhs);
+                  if (vars.has(lhs)) {
+                    vars.get(lhs)!.value = rhsVal;
+                  } else {
+                    vars.set(lhs, { name: lhs, type: 'long long', value: rhsVal });
+                  }
                 }
-              } else {
-                snapshotStep(bLine.lineNum, bLine.lineNum + 1, `Condition (${ifCond}) is FALSE for ${loopVar} = ${currentLoopVal}. Skipping branch.`);
               }
+              snapshot(bInfo.lineNum, bInfo.lineNum + 1, `Condition (${ifCond}) is TRUE for ${loopVar} = ${curVal}. Branch executed.`);
+            } else {
+              snapshot(bInfo.lineNum, bInfo.lineNum + 1, `Condition (${ifCond}) is FALSE for ${loopVar} = ${curVal}. Skipped.`);
             }
             continue;
           }
 
-          // Inside loop: cout
-          if (bText.startsWith('cout') || bText.includes('cout <<')) {
-            const outChunk = simulateCout(bText, variables);
-            accumulatedStdout += outChunk;
-            snapshotStep(bLine.lineNum, bLine.lineNum + 1, `Printed "${outChunk.replace(/\n/g, '\\n')}" to stdout.`);
+          // Array element assignment inside loop: arr[i] = expr;
+          const arrAssign = bText.match(/^([a-zA-Z_]\w*)\s*\[([^\]]+)\]\s*=\s*([^;]+);?/);
+          if (arrAssign) {
+            const arrName = arrAssign[1];
+            const idxVal = Number(evalExpr(arrAssign[2]));
+            const rhsVal = evalExpr(arrAssign[3]);
+            const arr = vars.get(arrName);
+            if (arr && arr.arrayElements && idxVal >= 0 && idxVal < arr.arrayElements.length) {
+              arr.arrayElements[idxVal] = rhsVal;
+              arr.highlightIndices = [idxVal];
+              snapshot(bInfo.lineNum, bInfo.lineNum + 1, `Updated ${arrName}[${idxVal}] = ${rhsVal}.`, 'vector');
+            }
             continue;
           }
 
-          // Inside loop: array / variable assignment e.g. min_val = arr[i];
-          if (bText.includes('=')) {
-            executeSimpleStatement(bText, bLine.lineNum, variables, () => accumulatedStdout, (out) => (accumulatedStdout += out), snapshotStep);
+          // push_back inside loop
+          const pbMatch = bText.match(/^([a-zA-Z_]\w*)\.push_back\s*\(([^)]+)\);?/);
+          if (pbMatch) {
+            const arrName = pbMatch[1];
+            const val = Number(evalExpr(pbMatch[2]));
+            const arr = vars.get(arrName);
+            if (arr) {
+              if (!arr.arrayElements) arr.arrayElements = [];
+              arr.arrayElements.push(val);
+              arr.highlightIndices = [arr.arrayElements.length - 1];
+              snapshot(bInfo.lineNum, bInfo.lineNum + 1, `${arrName}.push_back(${val}): dynamically appended element at index ${arr.arrayElements.length - 1}.`, 'vector');
+            }
+            continue;
+          }
+
+          // Plain assignment inside loop e.g. sum += arr[i];
+          if (bText.includes('=') && !bText.includes('==') && !bText.includes('!=')) {
+            const assignMatch = bText.match(/([a-zA-Z_]\w*)\s*([+\-*/]?=)\s*([^;]+);?/);
+            if (assignMatch) {
+              const lhs = assignMatch[1].trim();
+              const op = assignMatch[2].trim();
+              const rhsVal = evalExpr(assignMatch[3].trim());
+              if (vars.has(lhs)) {
+                if (op === '+=') vars.get(lhs)!.value += rhsVal;
+                else if (op === '-=') vars.get(lhs)!.value -= rhsVal;
+                else vars.get(lhs)!.value = rhsVal;
+              }
+              snapshot(bInfo.lineNum, bInfo.lineNum + 1, `Updated ${lhs} ${op} ${rhsVal}.`);
+            }
+            continue;
+          }
+
+          // swap inside loop
+          const swapMatch = bText.match(/swap\s*\(\s*([^,]+),\s*([^)]+)\)/);
+          if (swapMatch) {
+            const lExpr = swapMatch[1].trim();
+            const rExpr = swapMatch[2].trim();
+            const lArr = lExpr.match(/([a-zA-Z_]\w*)\s*\[([^\]]+)\]/);
+            const rArr = rExpr.match(/([a-zA-Z_]\w*)\s*\[([^\]]+)\]/);
+            if (lArr && rArr) {
+              const arrName = lArr[1];
+              const lIdx = Number(evalExpr(lArr[2]));
+              const rIdx = Number(evalExpr(rArr[2]));
+              const arr = vars.get(arrName);
+              if (arr && arr.arrayElements) {
+                const temp = arr.arrayElements[lIdx];
+                arr.arrayElements[lIdx] = arr.arrayElements[rIdx];
+                arr.arrayElements[rIdx] = temp;
+                arr.highlightIndices = [lIdx, rIdx];
+              }
+              snapshot(bInfo.lineNum, bInfo.lineNum + 1, `swap(${arrName}[${lIdx}], ${arrName}[${rIdx}]).`, 'vector');
+            }
             continue;
           }
         }
 
         // Increment loop variable
-        if (stepExpr.includes('++')) {
-          currentLoopVal++;
-        } else if (stepExpr.includes('--')) {
-          currentLoopVal--;
-        }
-        variables.get(loopVar)!.value = currentLoopVal;
-        iterationCount++;
+        if (stepExpr.includes('++')) curVal++;
+        else if (stepExpr.includes('--')) curVal--;
+        vars.set(loopVar, { name: loopVar, type: 'int', value: curVal });
+        iter++;
       }
 
-      currentLineIdx = bodyLines.endIdx + 1;
+      curIdx = bodyEnd + 1;
       continue;
     }
 
-    // 7. General assignment e.g. min_val = arr[0]; or size = 8;
+    // 9. While loops e.g. while (l < r) { ... }
+    const whileMatch = text.match(/^while\s*\(([^)]+)\)/);
+    if (whileMatch) {
+      const condExpr = whileMatch[1];
+      snapshot(lineNum, lineNum + 1, `while (${condExpr}) loop test.`);
+
+      let bodyStart = curIdx + 1;
+      let bodyEnd = bodyStart;
+      let depth = 0;
+      let foundBrace = false;
+
+      for (let i = curIdx; i < lineInfos.length; i++) {
+        if (lineInfos[i].clean.includes('{')) {
+          depth++;
+          foundBrace = true;
+        }
+        if (lineInfos[i].clean.includes('}')) {
+          depth--;
+          if (foundBrace && depth === 0) {
+            bodyEnd = i;
+            break;
+          }
+        }
+      }
+
+      let wIter = 0;
+      while (wIter < 25 && steps.length < MAX_STEPS) {
+        if (!evalCond(condExpr)) {
+          snapshot(lineNum, lineInfos[bodyEnd].lineNum + 1, `while condition (${condExpr}) is false. Exiting loop.`);
+          break;
+        }
+
+        snapshot(lineNum, lineInfos[bodyStart].lineNum, `while loop condition is true. Running body.`);
+
+        for (let b = bodyStart; b <= bodyEnd; b++) {
+          if (steps.length >= MAX_STEPS) break;
+          const bInfo = lineInfos[b];
+          const bText = bInfo.clean;
+          if (!bText || bText === '{' || bText === '}') continue;
+
+          // Variable increments / decrements: l++; r--;
+          if (bText.includes('++')) {
+            const vName = bText.replace('++', '').replace(';', '').trim();
+            if (vars.has(vName)) vars.get(vName)!.value++;
+            snapshot(bInfo.lineNum, bInfo.lineNum + 1, `${vName}++: Now ${vars.get(vName)?.value}.`);
+            continue;
+          }
+          if (bText.includes('--')) {
+            const vName = bText.replace('--', '').replace(';', '').trim();
+            if (vars.has(vName)) vars.get(vName)!.value--;
+            snapshot(bInfo.lineNum, bInfo.lineNum + 1, `${vName}--: Now ${vars.get(vName)?.value}.`);
+            continue;
+          }
+
+          // Swap inside while loop
+          const swapMatch = bText.match(/swap\s*\(\s*([^,]+),\s*([^)]+)\)/);
+          if (swapMatch) {
+            const lExpr = swapMatch[1].trim();
+            const rExpr = swapMatch[2].trim();
+            const lArr = lExpr.match(/([a-zA-Z_]\w*)\s*\[([^\]]+)\]/);
+            const rArr = rExpr.match(/([a-zA-Z_]\w*)\s*\[([^\]]+)\]/);
+            if (lArr && rArr) {
+              const arrName = lArr[1];
+              const lIdx = Number(evalExpr(lArr[2]));
+              const rIdx = Number(evalExpr(rArr[2]));
+              const arr = vars.get(arrName);
+              if (arr && arr.arrayElements) {
+                const temp = arr.arrayElements[lIdx];
+                arr.arrayElements[lIdx] = arr.arrayElements[rIdx];
+                arr.arrayElements[rIdx] = temp;
+                arr.highlightIndices = [lIdx, rIdx];
+              }
+              snapshot(bInfo.lineNum, bInfo.lineNum + 1, `Swapped elements at index ${lIdx} and ${rIdx}.`, 'vector');
+            }
+            continue;
+          }
+        }
+
+        wIter++;
+      }
+
+      curIdx = bodyEnd + 1;
+      continue;
+    }
+
+    // push_back outside loop: arr.push_back(x);
+    const pbMatch = text.match(/^([a-zA-Z_]\w*)\.push_back\s*\(([^)]+)\);?/);
+    if (pbMatch) {
+      const arrName = pbMatch[1];
+      const val = Number(evalExpr(pbMatch[2]));
+      const arr = vars.get(arrName);
+      if (arr) {
+        if (!arr.arrayElements) arr.arrayElements = [];
+        arr.arrayElements.push(val);
+        arr.highlightIndices = [arr.arrayElements.length - 1];
+        snapshot(lineNum, lineNum + 1, `${arrName}.push_back(${val}): dynamically appended element at index ${arr.arrayElements.length - 1}.`, 'vector');
+      }
+      curIdx++;
+      continue;
+    }
+
+    // Array element assignment outside loop: arr[0] = 5;
+    const arrAssignOut = text.match(/^([a-zA-Z_]\w*)\s*\[([^\]]+)\]\s*=\s*([^;]+);?/);
+    if (arrAssignOut) {
+      const arrName = arrAssignOut[1];
+      const idxVal = Number(evalExpr(arrAssignOut[2]));
+      const rhsVal = evalExpr(arrAssignOut[3]);
+      const arr = vars.get(arrName);
+      if (arr && arr.arrayElements && idxVal >= 0 && idxVal < arr.arrayElements.length) {
+        arr.arrayElements[idxVal] = rhsVal;
+        arr.highlightIndices = [idxVal];
+        snapshot(lineNum, lineNum + 1, `Updated ${arrName}[${idxVal}] = ${rhsVal}.`, 'vector');
+      }
+      curIdx++;
+      continue;
+    }
+
+    // 10. General Variable Assignment: minVal = arr[0]; or sum += x;
     if (text.includes('=') && !text.includes('==') && !text.includes('!=') && !text.includes('for')) {
-      executeSimpleStatement(text, lineNum, variables, () => accumulatedStdout, (out) => (accumulatedStdout += out), snapshotStep);
-      currentLineIdx++;
+      const assignMatch = text.match(/([a-zA-Z_]\w*)\s*([+\-*/]?=)\s*([^;]+);?/);
+      if (assignMatch) {
+        const lhs = assignMatch[1].trim();
+        const op = assignMatch[2].trim();
+        const rhsVal = evalExpr(assignMatch[3].trim());
+
+        if (vars.has(lhs)) {
+          if (op === '+=') vars.get(lhs)!.value += rhsVal;
+          else if (op === '-=') vars.get(lhs)!.value -= rhsVal;
+          else vars.get(lhs)!.value = rhsVal;
+          snapshot(lineNum, lineNum + 1, `Assigned ${lhs} = ${vars.get(lhs)?.value}.`);
+        } else {
+          vars.set(lhs, { name: lhs, type: typeof rhsVal === 'number' ? 'int' : 'auto', value: rhsVal });
+          snapshot(lineNum, lineNum + 1, `Assigned ${lhs} = ${rhsVal}.`);
+        }
+      }
+      curIdx++;
       continue;
     }
 
-    // 8. Return statement
+    // 11. cout << stream output
+    if (text.startsWith('cout') || text.includes('cout <<') || text.includes('cout<<')) {
+      const parts = text.replace(/^.*cout\s*<<\s*/, '').split('<<').map((s) => s.trim().replace(/;$/, ''));
+      let chunk = '';
+      for (const p of parts) {
+        if (!p) continue;
+        if (p.startsWith('"') && p.endsWith('"')) {
+          chunk += p.slice(1, -1).replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+        } else if (p === 'endl') {
+          chunk += '\n';
+        } else {
+          chunk += String(evalExpr(p));
+        }
+      }
+      accumulatedStdout += chunk;
+      snapshot(lineNum, lineNum + 1, `cout <<: Printed "${chunk.replace(/\n/g, '\\n')}" to standard output.`);
+      curIdx++;
+      continue;
+    }
+
+    // 12. Return statement: return 0;
     if (text.startsWith('return')) {
-      snapshotStep(lineNum, totalLines, `return 0: Terminating main() execution cleanly.`);
+      snapshot(lineNum, lineNum + 1, 'return 0: Terminating main() execution cleanly.');
       break;
     }
 
-    currentLineIdx++;
+    curIdx++;
   }
 
-  // Ensure total steps count is set on every step
+  // Ensure total steps count is set across every step
   steps.forEach((s) => (s.totalSteps = steps.length));
   return steps;
-}
-
-// ---------------------------------------------------------------------------
-// HELPER EVALUATION FUNCTIONS
-// ---------------------------------------------------------------------------
-
-function extractLoopBody(lines: { lineNum: number; text: string; trimmed: string }[], startIdx: number) {
-  let depth = 0;
-  let hasBrace = false;
-  let endIdx = startIdx;
-
-  for (let i = startIdx; i < lines.length; i++) {
-    const t = lines[i].trimmed;
-    if (t.includes('{')) {
-      depth++;
-      hasBrace = true;
-    }
-    if (t.includes('}')) {
-      depth--;
-      if (hasBrace && depth === 0) {
-        endIdx = i;
-        break;
-      }
-    }
-    // Single line loop without braces
-    if (!hasBrace && i === startIdx + 1 && !t.includes('{')) {
-      endIdx = i;
-      break;
-    }
-  }
-
-  return {
-    startIdx: startIdx + 1,
-    endIdx: Math.max(startIdx + 1, endIdx),
-    endLine: lines[endIdx]?.lineNum || lines[startIdx].lineNum + 1
-  };
-}
-
-function evaluateSimpleExpr(expr: string, vars: Map<string, VisualVariable>): any {
-  const clean = expr.replace(/[;]/g, '').trim();
-
-  // Number literal
-  if (!isNaN(Number(clean))) return Number(clean);
-
-  // Variable lookup e.g. size
-  if (vars.has(clean)) return vars.get(clean)?.value;
-
-  // Array access e.g. a[0] or arr[i] or a[i - 1]
-  const arrMatch = clean.match(/([a-zA-Z_]\w*)\s*\[([^\]]+)\]/);
-  if (arrMatch) {
-    const arrName = arrMatch[1];
-    const idxExpr = arrMatch[2].trim();
-    let idxVal = 0;
-
-    if (idxExpr.includes('-')) {
-      const [lhs, rhs] = idxExpr.split('-').map((s) => s.trim());
-      const leftVal = vars.has(lhs) ? Number(vars.get(lhs)?.value) : Number(lhs);
-      const rightVal = vars.has(rhs) ? Number(vars.get(rhs)?.value) : Number(rhs);
-      idxVal = leftVal - rightVal;
-    } else if (idxExpr.includes('+')) {
-      const [lhs, rhs] = idxExpr.split('+').map((s) => s.trim());
-      const leftVal = vars.has(lhs) ? Number(vars.get(lhs)?.value) : Number(lhs);
-      const rightVal = vars.has(rhs) ? Number(vars.get(rhs)?.value) : Number(rhs);
-      idxVal = leftVal + rightVal;
-    } else {
-      idxVal = vars.has(idxExpr) ? Number(vars.get(idxExpr)?.value) : Number(idxExpr);
-    }
-
-    const arrVar = vars.get(arrName);
-    if (arrVar && arrVar.arrayElements && idxVal >= 0 && idxVal < arrVar.arrayElements.length) {
-      return arrVar.arrayElements[idxVal];
-    }
-  }
-
-  return clean;
-}
-
-function evaluateCondition(cond: string, vars: Map<string, VisualVariable>): boolean {
-  // != comparison: a[i] != a[i - 1]
-  if (cond.includes('!=')) {
-    const [lhs, rhs] = cond.split('!=').map((s) => s.trim());
-    const leftVal = evaluateSimpleExpr(lhs, vars);
-    const rightVal = evaluateSimpleExpr(rhs, vars);
-    return leftVal !== rightVal;
-  }
-
-  // == comparison
-  if (cond.includes('==')) {
-    const [lhs, rhs] = cond.split('==').map((s) => s.trim());
-    const leftVal = evaluateSimpleExpr(lhs, vars);
-    const rightVal = evaluateSimpleExpr(rhs, vars);
-    return leftVal === rightVal;
-  }
-
-  // < comparison: i < size or arr[i] < min_val
-  if (cond.includes('<') && !cond.includes('<<')) {
-    const [lhs, rhs] = cond.split('<').map((s) => s.trim());
-    const leftVal = evaluateSimpleExpr(lhs, vars);
-    const rightVal = evaluateSimpleExpr(rhs, vars);
-    return Number(leftVal) < Number(rightVal);
-  }
-
-  // > comparison: arr[i] > max_val
-  if (cond.includes('>') && !cond.includes('>>')) {
-    const [lhs, rhs] = cond.split('>').map((s) => s.trim());
-    const leftVal = evaluateSimpleExpr(lhs, vars);
-    const rightVal = evaluateSimpleExpr(rhs, vars);
-    return Number(leftVal) > Number(rightVal);
-  }
-
-  return true;
-}
-
-function simulateCout(line: string, vars: Map<string, VisualVariable>): string {
-  // Extract all chunks after cout <<
-  const tokens = line
-    .replace(/^.*cout\s*<<\s*/, '')
-    .split('<<')
-    .map((s) => s.trim().replace(/;$/, ''));
-
-  let out = '';
-  for (const token of tokens) {
-    if (!token) continue;
-    // String literal e.g. " " or "\n"
-    if (token.startsWith('"') && token.endsWith('"')) {
-      out += token.slice(1, -1).replace(/\\n/g, '\n').replace(/\\t/g, '\t');
-    } else if (token === 'endl') {
-      out += '\n';
-    } else {
-      const val = evaluateSimpleExpr(token, vars);
-      out += String(val ?? '');
-    }
-  }
-  return out;
-}
-
-function executeSimpleStatement(
-  stmt: string,
-  lineNum: number,
-  vars: Map<string, VisualVariable>,
-  _getStdout: () => string,
-  _appendStdout: (s: string) => void,
-  snapshot: (exec: number, next: number, msg: string, type?: TraceStep['structureType']) => void
-) {
-  const clean = stmt.replace(/[{};]/g, '').trim();
-  if (!clean || !clean.includes('=')) return;
-
-  const [lhs, rhs] = clean.split('=').map((s) => s.trim());
-  const rhsVal = evaluateSimpleExpr(rhs, vars);
-
-  // Array element assignment: arr[i] = val
-  const arrMatch = lhs.match(/([a-zA-Z_]\w*)\s*\[([^\]]+)\]/);
-  if (arrMatch) {
-    const arrName = arrMatch[1];
-    const idxVal = evaluateSimpleExpr(arrMatch[2], vars);
-    const arrVar = vars.get(arrName);
-    if (arrVar && arrVar.arrayElements) {
-      arrVar.arrayElements[idxVal] = rhsVal;
-      arrVar.value = [...arrVar.arrayElements];
-      arrVar.highlightIndices = [idxVal];
-      snapshot(lineNum, lineNum + 1, `Assigned ${arrName}[${idxVal}] = ${rhsVal}.`, 'array');
-    }
-    return;
-  }
-
-  // Plain variable update: min_val = arr[i]
-  if (vars.has(lhs)) {
-    const v = vars.get(lhs)!;
-    const oldVal = v.value;
-    v.value = rhsVal;
-    snapshot(lineNum, lineNum + 1, `Updated variable ${lhs} = ${rhsVal} (was ${oldVal}).`);
-  } else {
-    vars.set(lhs, {
-      name: lhs,
-      type: typeof rhsVal === 'number' ? 'int' : 'auto',
-      value: rhsVal,
-      memoryAddress: `0x7ffd${(vars.size * 8).toString(16).padStart(2, '0')}`
-    });
-    snapshot(lineNum, lineNum + 1, `Assigned ${lhs} = ${rhsVal}.`);
-  }
 }

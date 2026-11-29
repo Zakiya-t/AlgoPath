@@ -4,7 +4,7 @@
 // Dimension 2: DSA Coding Lab (C++ Implementation, Execution, Visualizer)
 // =========================================================================
 
-export type NavigationTab = 
+export type NavigationTab =
   | 'dashboard'
   | 'problemset'
   | 'learning-path'
@@ -185,6 +185,10 @@ export interface LearningNote {
     nextTopicId: string;
     references: { title: string; url: string }[];
   };
+  pdfDownload?: {
+    path: string;
+    filename: string;
+  };
 }
 
 export interface StudentProfile {
@@ -239,12 +243,12 @@ export interface StudentDashboardData {
   xp: number;                   // Starts at 0
   xpToNextLevel: number;        // e.g. 100
   coins: number;                // AlgoTokens earned
-  
+
   // SEPARATE DIMENSIONS (Core Architecture Rule: Do not mix Theory and Coding)
   overallMasteryScore: number;     // 0 - 100 (Weighted composite)
   theoryMasteryScore: number;      // 0 - 100 (Knowledge Space only)
   codingProficiencyScore: number;   // 0 - 100 (Coding Lab only)
-  
+
   // Skill Radar (Spider Web Chart mapping proficiency in linear DSA)
   radarSkills: SkillRadarData;
 

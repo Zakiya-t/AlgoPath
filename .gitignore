@@ -17,6 +17,8 @@ dist/
 dist-ssr/
 build/
 *.tsbuildinfo
+docs/
+
 
 # Environment & Local Secrets
 .env
@@ -51,3 +53,9 @@ Thumbs.db
 # Temporary Files
 *.tmp
 *.bak
+
+# PDF Notes (served from Supabase Storage CDN — not committed to repo)
+public/notes/*.pdf
+
+# Edge browser temp files
+.edge_temp/

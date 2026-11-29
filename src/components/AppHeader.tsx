@@ -10,11 +10,11 @@ import {
   Network,
   Settings,
   Flame,
-  Sparkles,
   LogOut,
   ChevronDown,
   Code2,
-  Cpu
+  Cpu,
+  ArrowLeft
 } from 'lucide-react';
 
 interface AppHeaderProps {
@@ -25,8 +25,8 @@ interface AppHeaderProps {
   onToggleSidebar?: () => void;
   isSidebarOpen?: boolean;
   streakDays: number;
-  levelBadge: string;
-  diagnosticCompleted: boolean;
+  levelBadge?: string;
+  diagnosticCompleted?: boolean;
   onOpenLevelModal?: () => void;
 }
 
@@ -37,10 +37,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   onSignOut,
   onToggleSidebar,
   isSidebarOpen,
-  streakDays,
-  levelBadge,
-  diagnosticCompleted,
-  onOpenLevelModal
+  streakDays
 }) => {
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
@@ -62,7 +59,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     'learning-path': { label: 'Learning Path', icon: BookOpen },
     'evaluation': { label: 'Evaluation', icon: CheckSquare },
     'coding-lab': { label: 'Coding Lab', icon: Terminal },
-    'visualizer': { label: 'C++ Visualizer (Python Tutor)', icon: Cpu },
+    'visualizer': { label: 'C++ Visualizer', icon: Cpu },
     'my-space': { label: 'My Space', icon: Bookmark },
     'concept-maps': { label: 'Concept Maps', icon: Network },
     'profile-settings': { label: 'Profile & Settings', icon: Settings }
@@ -129,6 +126,17 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             <CurrentIcon className="w-3.5 h-3.5 text-emerald-600" />
             <span>{currentMeta.label}</span>
           </div>
+
+          {currentTab === 'visualizer' && (
+            <button
+              onClick={() => onSelectTab('coding-lab')}
+              className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300/80 text-emerald-800 text-xs font-mono font-bold transition-all cursor-pointer shadow-2xs ml-1"
+              title="Return to Coding Lab"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Back to Coding Lab</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -145,20 +153,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             {streakDays > 0 ? `${streakDays} Day Streak` : '0 Day Streak'}
           </span>
         </div>
-
-        {/* Starting Level Capsule (Mint/Cyan Capsule) */}
-        {onOpenLevelModal && (
-          <button
-            onClick={onOpenLevelModal}
-            className="bg-[#E6FFFA] hover:bg-[#D1FAE5] border border-[#6EE7B7] text-[#065F46] px-3.5 py-1.5 rounded-full text-xs font-mono font-bold flex items-center gap-2 shadow-xs cursor-pointer transition-all hover:shadow-sm"
-            title="Click to choose your starting level"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-            <span className="truncate max-w-[150px] sm:max-w-none">
-              {diagnosticCompleted ? levelBadge : '✨ Choose Starting Level'}
-            </span>
-          </button>
-        )}
 
         {/* User Profile Pill & Dropdown */}
         <div className="relative" ref={profileMenuRef}>

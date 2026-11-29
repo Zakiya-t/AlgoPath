@@ -16,7 +16,7 @@ import { ConceptMapsView } from './components/ConceptMapsView';
 import { CodingLabView } from './components/CodingLabView';
 import { VisualizerPageView } from './components/VisualizerPageView';
 import { ProblemCatalogView } from './components/ProblemCatalogView';
-import { BlankPagePlaceholder } from './components/BlankPagePlaceholder';
+import { ProfileSettingsView } from './components/ProfileSettingsView';
 import {
   AuthMode,
   NavigationTab,
@@ -34,7 +34,8 @@ import {
   fetchStudentDashboardData,
   createInitialStudentData,
   recordCompletedAssessment,
-  recordCodingLabExecution
+  recordCodingLabExecution,
+  saveStudentDashboardData
 } from './services/learnerEngine';
 
 class ErrorBoundary extends React.Component<
@@ -211,7 +212,7 @@ const AppContent: React.FC = () => {
 
     return (
       <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900 selection:bg-emerald-500 selection:text-white relative overflow-hidden">
-        
+
         {/* 1. High-End Persistent Top Header (Brand, Navigation, Streak & Starting Level) */}
         <AppHeader
           currentTab={currentTab}
@@ -326,6 +327,24 @@ const AppContent: React.FC = () => {
             />
           )}
 
+          {currentTab === 'profile-settings' && user && (
+            <ProfileSettingsView
+              user={user}
+              dashboardData={dashboardData}
+              onUpdateUser={(updated) => {
+                setUser(updated);
+                saveProfile(updated);
+              }}
+              onUpdateDashboardData={(updated) => {
+                setDashboardData(updated);
+                saveStudentDashboardData(updated);
+              }}
+              onNavigateTab={handleSelectTab}
+              onOpenLevelModal={() => setIsLevelModalOpen(true)}
+              onSignOut={handleSignOut}
+            />
+          )}
+
           {currentTab !== 'dashboard' &&
             currentTab !== 'problemset' &&
             currentTab !== 'learning-path' &&
@@ -333,11 +352,11 @@ const AppContent: React.FC = () => {
             currentTab !== 'my-space' &&
             currentTab !== 'concept-maps' &&
             currentTab !== 'coding-lab' &&
-            currentTab !== 'visualizer' && (
-              <BlankPagePlaceholder
-                tab={currentTab}
-                onGoToDashboard={() => handleSelectTab('dashboard')}
-              />
+            currentTab !== 'visualizer' &&
+            currentTab !== 'profile-settings' && (
+              <div className="flex items-center justify-center h-64 text-slate-400">
+                <p>Page not found</p>
+              </div>
             )}
         </main>
       </div>
@@ -357,7 +376,7 @@ const AppContent: React.FC = () => {
 
       {/* 3. Main Landing Experience */}
       <main className="flex-1 max-w-7xl mx-auto px-6 w-full relative z-10 space-y-16">
-        
+
         {/* 1. Hero: Personal Teacher vs Static Website with the ONE Get Started for Free button */}
         <LandingHero
           onOpenAuth={handleOpenAuth}
