@@ -224,6 +224,26 @@ export interface StudentProfile {
   moduleProgress?: Record<string, number>;
 }
 
+export type OnboardingLevel = 'fresher' | 'familiar' | 'intermediate' | 'advanced';
+
+export type OnboardingConfidence =
+  | 'needs_revision'
+  | 'can_implement'
+  | 'solve_basic'
+  | 'solve_complex';
+
+export interface OnboardingProfile {
+  level: OnboardingLevel;
+  isFresher: boolean;
+  selectedTopics: string[];
+  confidenceByTopic: Record<string, OnboardingConfidence>;
+  topicScores: Record<string, number>;
+  recommendedStartNodeId: string;
+  recommendedStartNoteId: string;
+  recommendedPathSummary: string;
+  completedAt: string;
+}
+
 export interface StudentDashboardData {
   studentId: string;
   name: string;
@@ -236,6 +256,7 @@ export interface StudentDashboardData {
   selfAssessedTier?: 'basic' | 'intermediate' | 'advanced' | null;
   diagnosticCompleted: boolean;
   diagnosticScore?: number | null;
+  onboardingProfile?: OnboardingProfile | null;
 
   // Gamified Metrics
   dsaEloRating: number;         // Starts at 800

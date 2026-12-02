@@ -1,6 +1,16 @@
-import { StudentDashboardData, ModuleMetric, AssessmentRecord, SkillRadarData, ActivityHistoryItem, ActivityDay } from '../types';
+import {
+  StudentDashboardData,
+  ModuleMetric,
+  AssessmentRecord,
+  SkillRadarData,
+  ActivityHistoryItem,
+  ActivityDay,
+  OnboardingConfidence,
+  OnboardingLevel,
+  OnboardingProfile
+} from '../types';
 import { supabase, isSupabaseConfigured } from './supabase';
-import { DiagnosticResult } from './diagnosticScorer';
+import { CONFIDENCE_OPTIONS, ONBOARDING_TOPICS } from '../data/onboardingTopics';
 
 const DASHBOARD_STORAGE_KEY = 'traceon_learner_dashboard_data';
 
@@ -174,7 +184,7 @@ export const createInitialStudentData = (studentId: string, email: string, name:
     studentId,
     email,
     name: name || email.split('@')[0],
-    levelBadge: 'Uncalibrated (Select Tier)',
+    levelBadge: 'Uncalibrated (Choose Level)',
     streakDays: 0,
     bestStreak: 0,
     activeDays: 0,
@@ -308,7 +318,7 @@ export const recordCompletedAssessment = (
 
   if (topicLower.includes('f0') || topicLower.includes('foundations')) {
     newRadar.foundations = Math.max(newRadar.foundations, scorePct);
-  } else if (topicLower.includes('arr') || topicLower.includes('d01')) {
+  } else if (topicLower.includes('arr') || topicLower.includes('d01') || topicLower.startsWith('a0')) {
     newRadar.arrays = Math.max(newRadar.arrays, scorePct);
   } else if (topicLower.includes('ll') || topicLower.includes('linked') || topicLower.includes('d02')) {
     newRadar.linkedLists = Math.max(newRadar.linkedLists, scorePct);
@@ -324,7 +334,7 @@ export const recordCompletedAssessment = (
   const updatedModules = prev.moduleMetrics.map((m) => {
     let matches = false;
     if (m.id === 'foundations' && (topicLower.includes('f0') || topicLower.includes('foundations'))) matches = true;
-    if (m.id === 'arrays' && (topicLower.includes('arr') || topicLower.includes('d01'))) matches = true;
+    if (m.id === 'arrays' && (topicLower.includes('arr') || topicLower.includes('d01') || topicLower.startsWith('a0'))) matches = true;
     if (m.id === 'linked-lists' && (topicLower.includes('ll') || topicLower.includes('linked') || topicLower.includes('d02'))) matches = true;
     if (m.id === 'stacks' && (topicLower.includes('stk') || topicLower.includes('stack') || topicLower.includes('d03'))) matches = true;
     if (m.id === 'queues' && (topicLower.includes('q') || topicLower.includes('queue') || topicLower.includes('d04'))) matches = true;
@@ -408,27 +418,13 @@ export const recordCompletedAssessment = (
     prev.lastActiveDate
   );
 
-  const isDiagnostic =
-    record.topicId === 'DIAG_BASIC' ||
-    record.topicId === 'diagnostic' ||
-    record.title.toLowerCase().includes('diagnostic') ||
-    record.title.toLowerCase().includes('foundation check');
-
-  const diagnosticCompleted = prev.diagnosticCompleted || isDiagnostic;
-  const verifiedBadge =
-    diagnosticCompleted && isDiagnostic
-      ? (scorePct >= 75
-          ? `Tier 1: Foundations Verified (${scorePct}%)`
-          : `Foundations Guided Path (${scorePct}%)`)
-      : prev.levelBadge;
-
   const updatedData: StudentDashboardData = {
     ...prev,
     streakDays: streakInfo.streakDays,
     bestStreak: streakInfo.bestStreak,
     lastActiveDate: streakInfo.lastActiveDate,
-    diagnosticCompleted,
-    levelBadge: verifiedBadge,
+    diagnosticCompleted: prev.diagnosticCompleted,
+    levelBadge: prev.levelBadge,
     dsaEloRating: newElo,
     level: newLevel,
     xp: newXp,
@@ -579,20 +575,26 @@ export const sanitizeStudentData = (raw: any, userEmail: string, userName: strin
   const baseline = createInitialStudentData(raw?.studentId || `usr_${Date.now()}`, userEmail, userName);
   if (!raw) return baseline;
 
+  // Clear stale legacy tier/32-Q diagnostic calibration when user hasn't completed new onboarding
+  const isLegacyUncalibrated =
+    raw.levelBadge === 'Uncalibrated (Select Tier)' ||
+    (Boolean(raw.diagnosticCompleted) && !raw.onboardingProfile && (!raw.recentAssessments || raw.recentAssessments.length === 0));
+
   return {
     ...baseline,
     ...raw,
     studentId: raw.studentId || baseline.studentId,
     email: raw.email || userEmail,
     name: raw.name || userName || baseline.name,
-    levelBadge: raw.levelBadge || baseline.levelBadge,
+    levelBadge: isLegacyUncalibrated ? baseline.levelBadge : (raw.levelBadge || baseline.levelBadge),
     streakDays: typeof raw.streakDays === 'number' ? raw.streakDays : baseline.streakDays,
     bestStreak: typeof raw.bestStreak === 'number' ? raw.bestStreak : (raw.streakDays || baseline.bestStreak),
     activeDays: typeof raw.activeDays === 'number' ? raw.activeDays : baseline.activeDays,
     lastActiveDate: raw.lastActiveDate || baseline.lastActiveDate,
-    selfAssessedTier: raw.selfAssessedTier || baseline.selfAssessedTier,
-    diagnosticCompleted: Boolean(raw.diagnosticCompleted),
-    diagnosticScore: typeof raw.diagnosticScore === 'number' ? raw.diagnosticScore : null,
+    selfAssessedTier: isLegacyUncalibrated ? null : (raw.selfAssessedTier || baseline.selfAssessedTier),
+    diagnosticCompleted: isLegacyUncalibrated ? false : Boolean(raw.diagnosticCompleted),
+    diagnosticScore: isLegacyUncalibrated ? null : (typeof raw.diagnosticScore === 'number' ? raw.diagnosticScore : null),
+    onboardingProfile: raw.onboardingProfile || null,
 
     dsaEloRating: typeof raw.dsaEloRating === 'number' ? raw.dsaEloRating : 800,
     level: typeof raw.level === 'number' ? raw.level : 1,
@@ -708,75 +710,288 @@ export const fetchStudentDashboardData = async (userEmail: string, userName: str
   return freshData;
 };
 
-// Applies verified diagnostic results: sets 1st earned streak, unlocks verified tier, updates radar & recommendation
-export const applyDiagnosticResults = (
-  prev: StudentDashboardData,
-  diag: DiagnosticResult
-): StudentDashboardData => {
-  // 1. Calculate Real Streak (Starts at 1 Day earned on test completion!)
-  const streakInfo = calculateRealStreak(prev.streakDays, prev.bestStreak, prev.lastActiveDate);
+// Clears old calibrated level / diagnostic baseline before setting a fresh onboarding path
+export const clearOnboardingLevelData = (prev: StudentDashboardData): StudentDashboardData => {
+  const clearedModules: ModuleMetric[] = DEFAULT_MODULE_METRICS.map((m) => ({ ...m }));
+  const { theoryScore, codingScore, overall } = calculateAggregateMastery(clearedModules);
 
-  // 2. Verified Tier Badge
-  const verifiedBadge =
-    diag.level === 'ready_for_intermediate'
-      ? `Tier 2 Ready (Score: ${diag.overallScorePct}%)`
-      : diag.level === 'basic'
-      ? `Tier 1: Foundations Verified (${diag.overallScorePct}%)`
-      : `Foundations Guided Track (${diag.overallScorePct}%)`;
-
-  // 3. Update Skill Radar with real percentages
-  const newRadar: SkillRadarData = {
-    foundations: Math.max(prev.radarSkills.foundations, diag.skills.knowledge),
-    arrays: Math.max(prev.radarSkills.arrays, diag.skills.implementation),
-    linkedLists: Math.max(prev.radarSkills.linkedLists, Math.round((diag.skills.tracing + diag.skills.debugging) / 2)),
-    stacks: Math.max(prev.radarSkills.stacks, diag.skills.reasoning),
-    queues: Math.max(prev.radarSkills.queues, diag.skills.tracing)
+  const cleared: StudentDashboardData = {
+    ...prev,
+    levelBadge: 'Uncalibrated (Choose Level)',
+    selfAssessedTier: null,
+    diagnosticCompleted: false,
+    diagnosticScore: null,
+    onboardingProfile: null,
+    overallMasteryScore: overall,
+    theoryMasteryScore: theoryScore,
+    codingProficiencyScore: codingScore,
+    radarSkills: {
+      foundations: 0,
+      arrays: 0,
+      linkedLists: 0,
+      stacks: 0,
+      queues: 0
+    },
+    moduleMetrics: clearedModules,
+    strongConcepts: [],
+    weakConcepts: [],
+    recommendation: {
+      topic: 'Variables, Memory & Data Types (F01)',
+      module: 'Programming Foundations',
+      dimension: 'theory',
+      whyRecommended: 'Choose your starting level and topics to generate a personalized path.',
+      weaknessAddressed: 'Initial calibration pending.',
+      concreteEvidence: 'Level baseline reset.',
+      estimatedMinutes: 15
+    }
   };
 
-  // 4. Strong and Weak Concepts
-  const newStrong = Object.entries(diag.concepts)
-    .filter(([_, v]) => v.label === 'strong')
-    .map(([k, v]) => ({
-      concept: k.replace(/_/g, ' '),
-      category: 'theory' as const,
-      status: 'mastered' as const,
-      masteryPercentage: v.mastery,
-      diagnosticEvidence: `Verified in Initial Diagnostic (${v.mastery}%)`
-    }));
+  saveStudentDashboardData(cleared);
+  return cleared;
+};
 
-  const newWeak = Object.entries(diag.concepts)
-    .filter(([_, v]) => v.label === 'weak')
-    .map(([k, v]) => ({
-      concept: k.replace(/_/g, ' '),
-      category: 'theory' as const,
-      status: 'weak' as const,
-      masteryPercentage: v.mastery,
-      diagnosticEvidence: `Identified gap in Initial Diagnostic (${v.mastery}%)`
-    }));
+// Computes initial dashboard metrics & personalized path recommendation from 3-step onboarding
+export const applyOnboardingAssessment = (
+  prev: StudentDashboardData,
+  input: {
+    level: OnboardingLevel;
+    selectedTopics: string[];
+    confidenceByTopic: Record<string, OnboardingConfidence>;
+  }
+): StudentDashboardData => {
+  const isFresher = input.level === 'fresher' || input.selectedTopics.length === 0;
+  const selected = isFresher ? [] : input.selectedTopics;
 
-  // 5. Update Elo: Base 800 + calibrated delta
-  const eloDelta = Math.round((diag.overallScorePct - 50) * 4);
-  const newElo = Math.max(800, prev.dsaEloRating + eloDelta);
+  const scoreMap: Record<OnboardingConfidence, number> = {
+    needs_revision: 40,
+    can_implement: 65,
+    solve_basic: 85,
+    solve_complex: 95
+  };
+
+  const topicScores: Record<string, number> = {};
+  selected.forEach((topicId) => {
+    const conf = input.confidenceByTopic[topicId] || 'needs_revision';
+    topicScores[topicId] = scoreMap[conf] ?? 40;
+  });
+
+  // Aggregate per-module confidence scores across the 5 Linear DSA modules
+  const moduleTopicBuckets: Record<string, number[]> = {
+    foundations: [],
+    arrays: [],
+    'linked-lists': [],
+    stacks: [],
+    queues: []
+  };
+
+  ONBOARDING_TOPICS.forEach((topic) => {
+    if (topicScores[topic.id] !== undefined) {
+      moduleTopicBuckets[topic.moduleId].push(topicScores[topic.id]);
+    }
+  });
+
+  const avg = (arr: number[]) =>
+    arr.length > 0 ? Math.round(arr.reduce((s, v) => s + v, 0) / arr.length) : 0;
+
+  const newRadar: SkillRadarData = {
+    foundations: isFresher ? 0 : avg(moduleTopicBuckets.foundations),
+    arrays: isFresher ? 0 : avg(moduleTopicBuckets.arrays),
+    linkedLists: isFresher ? 0 : avg(moduleTopicBuckets['linked-lists']),
+    stacks: isFresher ? 0 : avg(moduleTopicBuckets.stacks),
+    queues: isFresher ? 0 : avg(moduleTopicBuckets.queues)
+  };
+
+  const moduleScoreById: Record<string, number> = {
+    foundations: newRadar.foundations,
+    arrays: newRadar.arrays,
+    'linked-lists': newRadar.linkedLists,
+    stacks: newRadar.stacks,
+    queues: newRadar.queues
+  };
+
+  // Update Module Metrics cleanly from onboarding baseline (clearing stale level data)
+  const newModules: ModuleMetric[] = DEFAULT_MODULE_METRICS.map((baseMod) => {
+    const modScore = moduleScoreById[baseMod.id] || 0;
+    const completedLessons =
+      modScore > 0 ? Math.min(baseMod.totalLessons, Math.round((modScore / 100) * baseMod.totalLessons)) : 0;
+    return {
+      ...baseMod,
+      theoryProgress: modScore,
+      completedLessons,
+      status:
+        modScore >= 85
+          ? 'completed'
+          : modScore > 0
+          ? 'in_progress'
+          : 'not_started'
+    };
+  });
+
+  const { theoryScore, codingScore, overall } = calculateAggregateMastery(newModules);
+
+  // Build Strong & Weak concepts from confidence ratings
+  const strongConcepts = ONBOARDING_TOPICS.filter(
+    (t) => (topicScores[t.id] || 0) >= 80
+  ).map((t) => ({
+    concept: t.title,
+    category: 'theory' as const,
+    status: 'mastered' as const,
+    masteryPercentage: topicScores[t.id],
+    diagnosticEvidence: `Self-assessed confidence: ${
+      CONFIDENCE_OPTIONS.find((c) => c.id === input.confidenceByTopic[t.id])?.label || 'Strong'
+    }`
+  }));
+
+  const weakConcepts = ONBOARDING_TOPICS.filter(
+    (t) => topicScores[t.id] !== undefined && topicScores[t.id] < 60
+  ).map((t) => ({
+    concept: t.title,
+    category: 'theory' as const,
+    status: 'weak' as const,
+    masteryPercentage: topicScores[t.id],
+    diagnosticEvidence: 'Marked as needing revision during onboarding.'
+  }));
+
+  // Determine exact recommended next step in Linear DSA order
+  const orderedPath: {
+    moduleKey: keyof typeof moduleScoreById;
+    moduleName: string;
+    noteId: string;
+    nodeId: string;
+    label: string;
+  }[] = [
+    {
+      moduleKey: 'foundations',
+      moduleName: 'Programming Foundations',
+      noteId: 'F01',
+      nodeId: 'F01',
+      label: 'Variables, Data Types & Foundations (F01)'
+    },
+    {
+      moduleKey: 'arrays',
+      moduleName: 'Static & Dynamic Arrays',
+      noteId: 'A01',
+      nodeId: 'D01-A01',
+      label: 'Arrays & Contiguous Memory (A01)'
+    },
+    {
+      moduleKey: 'linked-lists',
+      moduleName: 'Linked Lists (Singly & Doubly)',
+      noteId: 'LL01',
+      nodeId: 'D02-L01',
+      label: 'Introduction to Linked Lists (LL01)'
+    },
+    {
+      moduleKey: 'stacks',
+      moduleName: 'Stacks (LIFO Architecture)',
+      noteId: 'ST01',
+      nodeId: 'D03-S01',
+      label: 'Introduction to Stacks (ST01)'
+    },
+    {
+      moduleKey: 'queues',
+      moduleName: 'Queues & Circular Buffers',
+      noteId: 'Q01',
+      nodeId: 'D04-Q01',
+      label: 'Introduction to Queues (Q01)'
+    }
+  ];
+
+  let recommendedNodeId = 'F01';
+  let recommendedNoteId = 'F01';
+  let recommendedModuleName = 'Programming Foundations';
+  let recommendedTopicLabel = 'Variables, Data Types & Foundations (F01)';
+  let recommendedPathSummary =
+    'New to C++ & DSA — start fresh at Foundations (F01) and progress through Arrays, Linked Lists, Stacks, and Queues.';
+
+  if (!isFresher) {
+    // Priority 1: Revise first selected topic that needs revision (< 60%)
+    const firstNeedsRevision = ONBOARDING_TOPICS.find(
+      (t) => topicScores[t.id] !== undefined && topicScores[t.id] < 60
+    );
+
+    if (firstNeedsRevision) {
+      recommendedNodeId = firstNeedsRevision.conceptNodeId;
+      recommendedNoteId = firstNeedsRevision.defaultStartNoteId;
+      recommendedModuleName =
+        DEFAULT_MODULE_METRICS.find((m) => m.id === firstNeedsRevision.moduleId)?.name ||
+        'Linear DSA Track';
+      recommendedTopicLabel = `${firstNeedsRevision.title} (${firstNeedsRevision.defaultStartNoteId})`;
+      recommendedPathSummary = `Revise ${firstNeedsRevision.title} first, then continue sequentially through the rest of Linear Data Structures.`;
+    } else {
+      // Priority 2: Start at the first unstudied / < 80% Linear DSA module
+      const nextStep =
+        orderedPath.find((step) => (moduleScoreById[step.moduleKey] || 0) < 80) ||
+        orderedPath[orderedPath.length - 1];
+      recommendedNodeId = nextStep.nodeId;
+      recommendedNoteId = nextStep.noteId;
+      recommendedModuleName = nextStep.moduleName;
+      recommendedTopicLabel = nextStep.label;
+
+      const strongList = strongConcepts.map((s) => s.concept).slice(0, 3).join(', ');
+      recommendedPathSummary = strongList
+        ? `Strong baseline in ${strongList}. Next recommended step: ${nextStep.label}.`
+        : `Ready to begin at ${nextStep.label} and build through the Linear DSA roadmap.`;
+    }
+  }
+
+  const levelBadgeMap: Record<OnboardingLevel, string> = {
+    fresher: 'Fresher • Foundations Track',
+    familiar: 'Familiar • Structured Track',
+    intermediate: 'Intermediate • Linear DSA',
+    advanced: 'Advanced • Pattern Mastery'
+  };
+
+  const selfAssessedTier: 'basic' | 'intermediate' | 'advanced' =
+    input.level === 'advanced'
+      ? 'advanced'
+      : input.level === 'intermediate'
+      ? 'intermediate'
+      : 'basic';
+
+  const selectedScores = Object.values(topicScores);
+  const overallOnboardingScore = isFresher
+    ? 0
+    : selectedScores.length > 0
+    ? Math.round(selectedScores.reduce((a, b) => a + b, 0) / selectedScores.length)
+    : 0;
+
+  const onboardingProfile: OnboardingProfile = {
+    level: input.level,
+    isFresher,
+    selectedTopics: selected,
+    confidenceByTopic: input.confidenceByTopic,
+    topicScores,
+    recommendedStartNodeId: recommendedNodeId,
+    recommendedStartNoteId: recommendedNoteId,
+    recommendedPathSummary,
+    completedAt: new Date().toISOString()
+  };
 
   const updated: StudentDashboardData = {
     ...prev,
-    streakDays: streakInfo.streakDays,
-    bestStreak: streakInfo.bestStreak,
-    lastActiveDate: streakInfo.lastActiveDate,
+    selfAssessedTier,
     diagnosticCompleted: true,
-    diagnosticScore: diag.overallScorePct,
-    levelBadge: verifiedBadge,
-    dsaEloRating: newElo,
+    diagnosticScore: overallOnboardingScore,
+    levelBadge: levelBadgeMap[input.level],
+    onboardingProfile,
+    overallMasteryScore: overall,
+    theoryMasteryScore: theoryScore,
+    codingProficiencyScore: codingScore,
     radarSkills: newRadar,
-    strongConcepts: [...newStrong, ...prev.strongConcepts].slice(0, 8),
-    weakConcepts: [...newWeak, ...prev.weakConcepts].slice(0, 8),
+    moduleMetrics: newModules,
+    strongConcepts,
+    weakConcepts,
     recommendation: {
-      topic: diag.recommendations[0] || 'Variables, Memory & Data Types',
-      module: 'Linear Foundations Track',
-      dimension: 'theory' as const,
-      whyRecommended: 'Calibrated from your Initial Diagnostic Assessment performance.',
-      weaknessAddressed: diag.misconceptions[0]?.misconception || 'Foundational algorithmic boundaries.',
-      concreteEvidence: `Initial Diagnostic score: ${diag.overallScorePct}%.`,
+      topic: recommendedTopicLabel,
+      module: recommendedModuleName,
+      dimension: 'theory',
+      whyRecommended: recommendedPathSummary,
+      weaknessAddressed:
+        weakConcepts[0]?.concept || (isFresher ? 'Starting C++ & DSA from scratch' : 'Next sequential Linear DSA milestone'),
+      concreteEvidence: isFresher
+        ? 'Onboarding: New to C++ / Beginner track.'
+        : `Calibrated from ${selected.length} selected topic(s) (${overallOnboardingScore}% avg confidence).`,
       estimatedMinutes: 20
     }
   };

@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Timer,
   Lightbulb,
   CheckCircle2,
   XCircle,
@@ -10,14 +9,15 @@ import {
   BookOpen,
   Award,
   AlertTriangle,
-  ShieldCheck,
-  Sparkles
+  ShieldCheck
 } from 'lucide-react';
 import { AssessmentRecord, NavigationTab } from '../types';
-import { BASIC_DIAGNOSTIC_BANK, INTERMEDIATE_DIAGNOSTIC_BANK, ADVANCED_DIAGNOSTIC_BANK } from '../data/diagnosticBanks';
+import { getNoteById, LEARNING_NOTES } from '../data/learningNotes';
+import { TopicPracticeTest } from './TopicPracticeTest';
 
 interface EvaluationViewProps {
   initialTopicId?: string;
+  initialEntryMode?: 'overview' | 'practice' | 'evaluation';
   onNavigateToNote: (noteId: string) => void;
   onNavigateTab?: (tab: NavigationTab) => void;
   onRecordAssessment?: (record: AssessmentRecord) => void;
@@ -132,116 +132,54 @@ std::cout << counter;`,
   }
 ];
 
-const mapBankToEvaluationQuestions = (
-  bank: typeof BASIC_DIAGNOSTIC_BANK,
-  topicId: string,
-  levelName: string,
-  noteId: string = 'F01'
-): EvaluationQuestion[] => [
-  ...bank.questions.map((q, idx) => ({
-    id: q.id,
-    topicId,
-    topicName: `${levelName} (Q${idx + 1} - Sec ${q.section})`,
-    type: (q.format === 'predict_output'
-      ? 'output'
-      : q.format === 'find_bug'
-      ? 'error'
-      : 'concept') as 'concept' | 'output' | 'error' | 'reasoning',
-    question: q.stem,
-    codeSnippet: q.code && q.code.length > 0 ? q.code.join('\n') : undefined,
-    options: q.options.map((o) => o.text),
-    correctAnswer: q.options.find((o) => o.id === q.answer)?.text || '',
-    hint: 'Review C++17 evaluation, memory constraints, and pointer rules.',
-    misconceptionTag: q.options.find((o) => o.misconception)?.misconception || 'Concept Reasoning Gap',
-    explanation: q.explanation,
-    recommendedNoteId: noteId,
-    recommendedNoteSection: `${levelName} Foundations`
-  })),
-  ...bank.coding_tasks.map((t, idx) => ({
-    id: t.id,
-    topicId,
-    topicName: `Coding Task ${idx + 1}: ${t.title}`,
-    type: 'reasoning' as const,
-    question: `[Practical C++ Task] ${t.statement}\n\nConstraints: ${t.constraints}\n\nInput: ${t.input_format}\nOutput: ${t.output_format}`,
-    codeSnippet: `// Reference Solution Implementation:\n${t.reference_solution.join('\n')}`,
-    options: [
-      'Passes all edge cases (null pointer, empty container, negative bounds, single element)',
-      'Partial implementation: Fails edge case / empty input',
-      'Partial implementation: Off-by-one boundary on edge cases',
-      'Unattempted / Needs guided tutorial'
-    ],
-    correctAnswer: 'Passes all edge cases (null pointer, empty container, negative bounds, single element)',
-    hint: `Optimal Time: ${t.complexity.time}, Space: ${t.complexity.space}`,
-    misconceptionTag: 'Coding Implementation & Edge Case Handling',
-    explanation: `Target Complexity: Time ${t.complexity.time}, Space ${t.complexity.space}. Notice constraints and boundary cases.`,
-    recommendedNoteId: noteId,
-    recommendedNoteSection: 'Practical Implementation & Invariants'
-  }))
-];
-
-const ALL_EVALUATION_QUESTIONS: EvaluationQuestion[] = [
-  ...mapBankToEvaluationQuestions(BASIC_DIAGNOSTIC_BANK, 'DIAG_BASIC', 'Basic Foundation Check', 'F01'),
-  ...mapBankToEvaluationQuestions(INTERMEDIATE_DIAGNOSTIC_BANK, 'DIAG_INTERMEDIATE', 'Intermediate Diagnostic', 'M02'),
-  ...mapBankToEvaluationQuestions(ADVANCED_DIAGNOSTIC_BANK, 'DIAG_ADVANCED', 'Advanced Diagnostic', 'M03'),
-  ...EVALUATION_BANK
-];
-
 export const EvaluationView: React.FC<EvaluationViewProps> = ({
-  initialTopicId = 'DIAG_BASIC',
+  initialTopicId = 'F01',
+  initialEntryMode = 'overview',
   onNavigateToNote,
   onNavigateTab,
   onRecordAssessment
 }) => {
-  const [activePart, setActivePart] = useState<'initial' | 'practice' | 'evaluation'>('initial');
-  const [selectedTopicId, setSelectedTopicId] = useState<string>(initialTopicId);
-  const [selectedLevel, setSelectedLevel] = useState<'basic' | 'intermediate' | 'advanced'>(() => {
-    if (initialTopicId === 'DIAG_INTERMEDIATE') return 'intermediate';
-    if (initialTopicId === 'DIAG_ADVANCED') return 'advanced';
-    return 'basic';
-  });
-  const [isInsideTest, setIsInsideTest] = useState<boolean>(false);
-  const [activeMode, setActiveMode] = useState<'practice' | 'test'>('test');
+  const [activePart, setActivePart] = useState<'practice' | 'evaluation'>(() =>
+    initialEntryMode === 'evaluation' ? 'evaluation' : 'practice'
+  );
+  const [selectedTopicId, setSelectedTopicId] = useState<string>(initialTopicId || 'F01');
+  const [isInsideTest, setIsInsideTest] = useState<boolean>(() =>
+    initialEntryMode === 'practice' || initialEntryMode === 'evaluation'
+  );
+  const [practiceInCatalog, setPracticeInCatalog] = useState<boolean>(() =>
+    initialEntryMode !== 'practice'
+  );
+  const [activeMode, setActiveMode] = useState<'practice' | 'test'>(() =>
+    initialEntryMode === 'practice' ? 'practice' : 'test'
+  );
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState<number>(0);
   const [userAnswers, setUserAnswers] = useState<Record<string, string>>({});
   const [showHint, setShowHint] = useState<boolean>(false);
   const [testSubmitted, setTestSubmitted] = useState<boolean>(false);
-  const [timeLeftSeconds, setTimeLeftSeconds] = useState<number>(3600); // exactly 60 minutes
 
-  // Filter questions for active topic
-  const questions = ALL_EVALUATION_QUESTIONS.filter((q) => q.topicId === selectedTopicId);
+  // Filter questions for Formal Evaluation
+  const fallbackQuestions = EVALUATION_BANK.filter((q) => q.topicId === 'F01');
+  const filteredEvalQuestions = EVALUATION_BANK.filter((q) => q.topicId === selectedTopicId);
+  const questions = filteredEvalQuestions.length > 0 ? filteredEvalQuestions : fallbackQuestions;
   const currentQ = questions[currentQuestionIndex] || questions[0];
 
   useEffect(() => {
     if (initialTopicId) {
       setSelectedTopicId(initialTopicId);
-      if (initialTopicId.startsWith('DIAG_')) {
-        setActivePart('initial');
-        setActiveMode('test');
-        setTimeLeftSeconds(3600);
-        if (initialTopicId === 'DIAG_INTERMEDIATE') setSelectedLevel('intermediate');
-        else if (initialTopicId === 'DIAG_ADVANCED') setSelectedLevel('advanced');
-        else setSelectedLevel('basic');
-      } else {
-        setActivePart('practice');
-      }
     }
-  }, [initialTopicId]);
-
-  // Timer countdown for Timed Test Mode
-  useEffect(() => {
-    if (activeMode !== 'test' || testSubmitted) return;
-
-    if (timeLeftSeconds <= 0) {
-      handleSubmitTest();
-      return;
+    if (initialEntryMode === 'practice') {
+      setActivePart('practice');
+      setActiveMode('practice');
+      setPracticeInCatalog(false);
+      setIsInsideTest(true);
+    } else if (initialEntryMode === 'evaluation') {
+      setActivePart('evaluation');
+      setActiveMode('test');
+      setIsInsideTest(true);
+    } else {
+      setIsInsideTest(false);
     }
-
-    const timer = setInterval(() => {
-      setTimeLeftSeconds((prev) => prev - 1);
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, [activeMode, testSubmitted, timeLeftSeconds]);
+  }, [initialTopicId, initialEntryMode]);
 
   const handleSelectOption = (option: string) => {
     if (testSubmitted) return;
@@ -257,7 +195,6 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
     setUserAnswers({});
     setTestSubmitted(false);
     setShowHint(false);
-    setTimeLeftSeconds(300);
   };
 
   const handleSubmitTest = () => {
@@ -295,24 +232,18 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
       }
     });
 
-    const isDiagnostic = selectedTopicId.startsWith('DIAG_');
     const scorePct = Math.round((correctCount / questions.length) * 100);
-    const diagTitle = selectedTopicId === 'DIAG_INTERMEDIATE'
-      ? 'TraceON Intermediate Potential Check'
-      : selectedTopicId === 'DIAG_ADVANCED'
-      ? 'TraceON Advanced Potential Check'
-      : 'TraceON Foundation Check: Basic Diagnostic';
 
     if (onRecordAssessment) {
       onRecordAssessment({
         id: `eval_${Date.now()}`,
-        title: isDiagnostic ? diagTitle : currentQ.topicName,
+        title: currentQ.topicName,
         mode: activeMode,
         score: scorePct,
         date: 'Just now',
-        topic: isDiagnostic ? `${selectedLevel.toUpperCase()} Diagnostic` : selectedTopicId,
+        topic: selectedTopicId,
         topicId: selectedTopicId,
-        topicName: isDiagnostic ? diagTitle : currentQ.topicName,
+        topicName: currentQ.topicName,
         scorePercentage: scorePct,
         totalQuestions: questions.length,
         correctCount,
@@ -320,12 +251,6 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
         misconceptionsDetected: misconceptions.map((m) => m.misconception)
       });
     }
-  };
-
-  const formatTime = (secs: number) => {
-    const mins = Math.floor(secs / 60);
-    const remainder = secs % 60;
-    return `${mins}:${remainder < 10 ? '0' : ''}${remainder}`;
   };
 
   // Evaluation results calculation
@@ -353,28 +278,22 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <span className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
-              Evaluation &amp; Diagnostics Engine
+              Practice &amp; Evaluation Hub
             </span>
             <span className="text-slate-300">&bull;</span>
             <span className="text-xs font-mono text-slate-500 font-semibold">
-              {activePart === 'initial'
-                ? 'Part 1: Initial Potential Assessment (60 Min)'
-                : activePart === 'practice'
-                ? 'Part 2: Topic Practice Tests'
-                : 'Part 3: Formal Evaluation & Lab Exams'}
+              {activePart === 'practice'
+                ? 'Part 1: Topic Practice Tests'
+                : 'Part 2: Formal Evaluation & Lab Exams'}
             </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            {activePart === 'initial'
-              ? 'Initial Potential Assessment'
-              : activePart === 'practice'
+            {activePart === 'practice'
               ? 'Topic Practice Tests'
               : 'Formal Evaluation & Lab Exams'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 font-medium">
-            {activePart === 'initial'
-              ? 'Checking your baseline potential across Knowledge, Tracing, Debugging, Reasoning, and C++ Implementation.'
-              : activePart === 'practice'
+            {activePart === 'practice'
               ? 'Topic-by-topic drill tests to reinforce your understanding during practice.'
               : 'High-stakes milestone examinations and college lab assessments with strict scoring.'}
           </p>
@@ -383,80 +302,12 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
 
       {!isInsideTest ? (
         /* =====================================================================
-            2. THE 3 BOX TYPES: INITIAL, PRACTICE, EVALUATION (OVERVIEW SCREEN)
+            2. THE 2 ASSESSMENT MODES: PRACTICE & EVALUATION (OVERVIEW SCREEN)
             ===================================================================== */
         <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            
-            {/* Box 1: Initial Assessment (Potential Check) */}
-            <div
-              onClick={() => {
-                setActivePart('initial');
-                const topic = selectedLevel === 'intermediate' ? 'DIAG_INTERMEDIATE' : selectedLevel === 'advanced' ? 'DIAG_ADVANCED' : 'DIAG_BASIC';
-                setSelectedTopicId(topic);
-              }}
-              className={`p-6 rounded-3xl border-2 transition-all relative flex flex-col justify-between space-y-5 ${
-                activePart === 'initial'
-                  ? 'bg-gradient-to-br from-emerald-50 via-teal-50/40 to-white border-emerald-500 shadow-xl shadow-emerald-500/10 ring-2 ring-emerald-400/20'
-                  : 'bg-white hover:bg-slate-50 border-slate-200 hover:border-emerald-300 shadow-xs cursor-pointer'
-              }`}
-            >
-              <div className="space-y-3.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-mono font-extrabold uppercase px-2.5 py-0.5 rounded-full border bg-emerald-600 text-white border-emerald-600">
-                    Part 01 &bull; Baseline
-                  </span>
-                  <span className="text-[11px] font-mono font-bold text-slate-500 flex items-center gap-1">
-                    <Timer className="w-3.5 h-3.5 text-emerald-600" />
-                    60 Mins Timed
-                  </span>
-                </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
 
-                <div>
-                  <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-emerald-600" />
-                    Initial Assessment
-                  </h3>
-                  <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                    Checks your baseline potential based on your chosen starting level. Calibrates tier badge, radar skills, and earns your 1st streak.
-                  </p>
-                </div>
-
-                {/* ONLY Chosen Level Displayed - Exactly what user requested: "chosen should be level chosen: basic like that, NOT showing others" */}
-                <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-mono text-slate-500 uppercase font-bold">Level Chosen:</span>
-                    <span className="px-3 py-1 rounded-full text-xs font-mono font-black bg-emerald-100 text-emerald-800 border border-emerald-300 capitalize flex items-center gap-1.5 shadow-xs">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                      {selectedLevel} (Tier {selectedLevel === 'basic' ? '1' : selectedLevel === 'intermediate' ? '2' : '3'})
-                    </span>
-                  </div>
-                  <span className="text-xs font-mono font-bold text-emerald-700">32 Items</span>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-100">
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setActivePart('initial');
-                    const topic = selectedLevel === 'intermediate' ? 'DIAG_INTERMEDIATE' : selectedLevel === 'advanced' ? 'DIAG_ADVANCED' : 'DIAG_BASIC';
-                    setSelectedTopicId(topic);
-                    setIsInsideTest(true);
-                    setCurrentQuestionIndex(0);
-                    setUserAnswers({});
-                    setTestSubmitted(false);
-                    setTimeLeftSeconds(3600);
-                  }}
-                  className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-mono font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-md hover:shadow-emerald-600/25 transition-all cursor-pointer"
-                >
-                  <span>Go Inside {selectedLevel.toUpperCase()} Test (60 Mins, 32 Qs)</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Box 2: Practice Tests */}
+            {/* Box 1: Practice Tests */}
             <div
               onClick={() => {
                 setActivePart('practice');
@@ -471,7 +322,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
               <div className="space-y-3.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-mono font-extrabold uppercase px-2.5 py-0.5 rounded-full border bg-blue-50 text-blue-800 border-blue-200">
-                    Part 02 &bull; Drills
+                    Part 01 &bull; Drills
                   </span>
                   <span className="text-[11px] font-mono font-bold text-slate-500">
                     Self-Paced
@@ -484,13 +335,13 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                     Practice Tests
                   </h3>
                   <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                    Untimed topic-by-topic drills to reinforce core intuition across Programming Foundations, Arrays, Pointers, Linked Lists, Stacks, and Queues.
+                    Untimed self-practice across all 30 modules. Write your own Conceptual, Output, Debug &amp; C++ Coding answers first, then check the official solution &amp; explanation.
                   </p>
                 </div>
 
                 <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-mono">
-                  <span className="text-slate-600 font-bold">6 Core Topics Available</span>
-                  <span className="text-blue-700 font-bold">Instant Explanations</span>
+                  <span className="text-slate-600 font-bold">{LEARNING_NOTES.length} Modules Available</span>
+                  <span className="text-blue-700 font-bold">Answer → Explain</span>
                 </div>
               </div>
 
@@ -499,7 +350,8 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                   onClick={(e) => {
                     e.stopPropagation();
                     setActivePart('practice');
-                    setSelectedTopicId('F01');
+                    setActiveMode('practice');
+                    setPracticeInCatalog(true);
                     setIsInsideTest(true);
                     setCurrentQuestionIndex(0);
                     setUserAnswers({});
@@ -512,7 +364,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
               </div>
             </div>
 
-            {/* Box 3: Formal Evaluation & Lab Exams */}
+            {/* Box 2: Formal Evaluation & Lab Exams */}
             <div
               onClick={() => {
                 setActivePart('evaluation');
@@ -526,7 +378,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
               <div className="space-y-3.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-mono font-extrabold uppercase px-2.5 py-0.5 rounded-full border bg-purple-50 text-purple-800 border-purple-200">
-                    Part 03 &bull; Milestone
+                    Part 02 &bull; Milestone
                   </span>
                   <span className="text-[11px] font-mono font-bold text-slate-500">
                     Graded &bull; Lab Exams
@@ -583,60 +435,33 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
               <div className="h-4 w-px bg-slate-200 hidden sm:block" />
               <div className="flex items-center gap-2">
                 <span className="text-xs font-mono font-black uppercase text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
-                  {activePart === 'initial'
-                    ? `${selectedLevel.toUpperCase()} ASSESSMENT`
-                    : activePart === 'practice'
-                    ? 'PRACTICE DRILLS'
-                    : 'FORMAL EVALUATION'}
+                  {activePart === 'practice' ? 'PRACTICE DRILLS' : 'FORMAL EVALUATION'}
                 </span>
                 <span className="text-xs font-mono text-slate-500">
-                  {activePart === 'initial' ? '32 Items • 30 MCQs + 2 Coding Tasks' : currentQ.topicName}
+                  {activePart === 'practice'
+                    ? practiceInCatalog
+                      ? 'Choose Module & Topic'
+                      : `${getNoteById(selectedTopicId)?.moduleName || ''} • ${getNoteById(selectedTopicId)?.title || 'Topic Practice'}`
+                    : currentQ?.topicName || 'Formal Evaluation'}
                 </span>
               </div>
             </div>
-
-            {activePart === 'initial' && !testSubmitted && (
-              <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-300 px-3.5 py-1.5 rounded-xl font-mono text-xs text-emerald-950 font-bold self-start sm:self-auto">
-                <Timer className="w-4 h-4 text-emerald-600 animate-spin" />
-                <span>Time Remaining: <strong className="text-sm font-black">{formatTime(timeLeftSeconds)}</strong></span>
-              </div>
-            )}
           </div>
 
-          {/* Practice Mode Topic Selector Pill Bar */}
-          {activePart === 'practice' && (
-            <div className="flex flex-wrap items-center gap-2 p-3 bg-slate-100/80 rounded-2xl border border-slate-200">
-              <span className="text-xs font-mono font-bold text-slate-500 uppercase px-2">Topic:</span>
-              {[
-                { id: 'F01', name: 'Foundations (F01)' },
-                { id: 'M01', name: 'Arrays & Strings (M01)' },
-                { id: 'M02', name: 'Pointers & Dynamic Mem (M02)' },
-                { id: 'M03', name: 'Linked Lists (M03)' },
-                { id: 'M04', name: 'Stacks & Recursion (M04)' },
-                { id: 'M05', name: 'Queues & Deques (M05)' }
-              ].map((topic) => (
-                <button
-                  key={topic.id}
-                  onClick={() => {
-                    setSelectedTopicId(topic.id);
-                    setCurrentQuestionIndex(0);
-                    setUserAnswers({});
-                    setTestSubmitted(false);
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer ${
-                    selectedTopicId === topic.id
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'bg-white hover:bg-slate-200 text-slate-700 border border-slate-200'
-                  }`}
-                >
-                  {topic.name}
-                </button>
-              ))}
-            </div>
-          )}
-
-      {/* 3. Main Evaluation Stage or Results Screen */}
-      {activePart === 'evaluation' ? (
+      {/* 3. Main Practice, Evaluation Stage, or Results Screen */}
+      {activePart === 'practice' ? (
+        <TopicPracticeTest
+          initialTopicId={selectedTopicId}
+          startInCatalog={practiceInCatalog}
+          onTopicChange={(topicId) => setSelectedTopicId(topicId)}
+          onViewModeChange={(mode) => setPracticeInCatalog(mode === 'catalog')}
+          onNavigateToNote={onNavigateToNote}
+          onProceedToEvaluation={() => {
+            setActivePart('evaluation');
+            setTestSubmitted(false);
+          }}
+        />
+      ) : activePart === 'evaluation' ? (
         <div className="space-y-6">
           <div className="p-6 sm:p-8 rounded-3xl bg-slate-900 text-white border-2 border-slate-800 space-y-2">
             <span className="text-xs font-mono font-bold uppercase text-emerald-400 bg-emerald-500/20 px-2.5 py-0.5 rounded border border-emerald-400/30">

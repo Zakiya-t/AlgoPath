@@ -280,7 +280,8 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
       diagnosticCompleted: false,
       diagnosticScore: null,
       selfAssessedTier: null,
-      levelBadge: 'Uncalibrated (Select Tier)',
+      onboardingProfile: null,
+      levelBadge: 'Uncalibrated (Choose Level)',
       dsaEloRating: 800
     };
     onUpdateDashboardData(resetData);
@@ -290,7 +291,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
       diagnosticCompleted: false,
       diagnosticScore: null,
       selfAssessedTier: null,
-      levelBadge: 'Uncalibrated (Select Tier)'
+      levelBadge: 'Uncalibrated (Choose Level)'
     };
     onUpdateUser(resetUser);
 

@@ -8,7 +8,7 @@ export const createDefaultProfile = (email: string, name: string, id?: string): 
     id: id || `usr_${Date.now()}`,
     email,
     name: name || email.split('@')[0],
-    levelBadge: 'Uncalibrated (Select Tier)',
+    levelBadge: 'Uncalibrated (Choose Level)',
     streakDays: 0,
     bestStreak: 0,
     lastActiveDate: null,

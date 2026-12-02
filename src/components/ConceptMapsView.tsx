@@ -165,7 +165,7 @@ const CONCEPT_NODES: ConceptNode[] = [
     description: 'Contiguous memory layout, zero-based indexing, bounds checking, and element shifting.',
     prerequisites: ['F01', 'F04'],
     unlocks: ['D01-A02', 'A01-BS', 'A02-TP', 'D03-S01'],
-    learningNoteId: 'D01-A01',
+    learningNoteId: 'A01',
     evaluationTopicId: 'F01',
     codingProblemId: 'P08',
     x: 620,
@@ -199,7 +199,7 @@ const CONCEPT_NODES: ConceptNode[] = [
     description: 'Dynamic node structures, pointer linking, head/tail tracking, and O(1) head insertion.',
     prerequisites: ['F06', 'F07'],
     unlocks: ['D04-Q01', 'D05-BT'],
-    learningNoteId: 'D01-A01',
+    learningNoteId: 'A01',
     evaluationTopicId: 'F01',
     x: 620,
     y: 380
@@ -215,7 +215,7 @@ const CONCEPT_NODES: ConceptNode[] = [
     description: 'Last-In-First-Out mechanics, push/pop operations, bracket matching, and call stack parsing.',
     prerequisites: ['D01-A01'],
     unlocks: ['A03-REC'],
-    learningNoteId: 'D01-A01',
+    learningNoteId: 'A01',
     evaluationTopicId: 'F01',
     x: 620,
     y: 520
@@ -231,7 +231,7 @@ const CONCEPT_NODES: ConceptNode[] = [
     description: 'First-In-First-Out buffers, front/rear indices, circular arrays, and task scheduling.',
     prerequisites: ['D01-A02', 'D02-L01'],
     unlocks: ['D09-GR'],
-    learningNoteId: 'D01-A01',
+    learningNoteId: 'A01',
     evaluationTopicId: 'F01',
     x: 620,
     y: 640
@@ -251,7 +251,7 @@ const CONCEPT_NODES: ConceptNode[] = [
     description: 'Divide and conquer search space halving, mid calculation overflow prevention, and search bounds.',
     prerequisites: ['D01-A01'],
     unlocks: ['D06-BST'],
-    learningNoteId: 'D01-A01',
+    learningNoteId: 'A01',
     evaluationTopicId: 'F01',
     x: 880,
     y: 80
@@ -267,7 +267,7 @@ const CONCEPT_NODES: ConceptNode[] = [
     description: 'Opposite-end converging pointers, fast/slow runners, and dynamic contiguous subarray windows.',
     prerequisites: ['D01-A01'],
     unlocks: ['D08-HT'],
-    learningNoteId: 'D01-A01',
+    learningNoteId: 'A01',
     evaluationTopicId: 'F01',
     x: 880,
     y: 220
@@ -303,7 +303,7 @@ const CONCEPT_NODES: ConceptNode[] = [
     description: 'Root, branch, leaf nodes, Pre-order, In-order, Post-order, and Level-order (BFS) visits.',
     prerequisites: ['D02-L01', 'A03-REC'],
     unlocks: ['D06-BST', 'D07-HP'],
-    learningNoteId: 'D01-A01',
+    learningNoteId: 'A01',
     evaluationTopicId: 'F01',
     x: 1140,
     y: 160
@@ -319,7 +319,7 @@ const CONCEPT_NODES: ConceptNode[] = [
     description: 'BST invariant (left < root < right), In-order sorted property, search/insert/delete in O(h).',
     prerequisites: ['D05-BT', 'A01-BS'],
     unlocks: [],
-    learningNoteId: 'D01-A01',
+    learningNoteId: 'A01',
     evaluationTopicId: 'F01',
     x: 1140,
     y: 300
@@ -335,7 +335,7 @@ const CONCEPT_NODES: ConceptNode[] = [
     description: 'Complete binary tree array representation, heapify up/down, and std::priority_queue.',
     prerequisites: ['D01-A02', 'D05-BT'],
     unlocks: ['D09-GR'],
-    learningNoteId: 'D01-A01',
+    learningNoteId: 'A01',
     evaluationTopicId: 'F01',
     x: 1140,
     y: 440
@@ -351,7 +351,7 @@ const CONCEPT_NODES: ConceptNode[] = [
     description: 'Hash functions, bucket array, collision resolution via separate chaining, and O(1) lookups.',
     prerequisites: ['D01-A01', 'A02-TP'],
     unlocks: ['D09-GR'],
-    learningNoteId: 'D01-A01',
+    learningNoteId: 'A01',
     evaluationTopicId: 'F01',
     x: 1140,
     y: 580
@@ -371,7 +371,7 @@ const CONCEPT_NODES: ConceptNode[] = [
     description: 'Adjacency list representation, visited sets, queue-based BFS, and recursive DFS on graphs.',
     prerequisites: ['D04-Q01', 'A03-REC', 'D08-HT'],
     unlocks: [],
-    learningNoteId: 'D01-A01',
+    learningNoteId: 'A01',
     evaluationTopicId: 'F01',
     x: 1400,
     y: 360

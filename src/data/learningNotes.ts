@@ -14,8 +14,8 @@ export const LEARNING_NOTES: LearningNote[] = [
 ];
 
 export const getNoteById = (id: string): LearningNote | undefined => {
-  if (id === 'A01') {
-    return LEARNING_NOTES.find((n) => n.id === 'D01-A01' || n.id === 'A01');
+  if (id === 'D01-A01' || id === 'A01') {
+    return LEARNING_NOTES.find((n) => n.id === 'A01' || n.id === 'D01-A01');
   }
   return LEARNING_NOTES.find((n) => n.id === id);
 };

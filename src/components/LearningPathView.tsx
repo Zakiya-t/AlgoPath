@@ -13,14 +13,13 @@ import {
   XCircle,
   Zap,
   Clock,
-  Download,
-  Eye,
-  EyeOff
+  Download
 } from 'lucide-react';
+import { loadTopicPracticeStore } from './TopicPracticeTest';
 
 interface LearningPathViewProps {
   initialNoteId?: string;
-  onStartEvaluation: (topicId: string) => void;
+  onStartEvaluation: (topicId: string, mode?: 'practice' | 'evaluation') => void;
   onNavigateTab?: (tab: any) => void;
 }
 
@@ -34,14 +33,10 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
   const [activeCategory, setActiveCategory] = useState<'all' | ModuleId>('all');
   const [bookmarkedNotes, setBookmarkedNotes] = useState<Record<string, boolean>>({});
   const [completedNotes, setCompletedNotes] = useState<Record<string, boolean>>({ F01: true });
-  const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({});
-  const [revealedAnswers, setRevealedAnswers] = useState<Record<string, boolean>>({});
+  const [purposeExpanded, setPurposeExpanded] = useState(false);
 
-  const toggleRevealAnswer = (questionId: string) => {
-    setRevealedAnswers((prev) => ({ ...prev, [questionId]: !prev[questionId] }));
-  };
-
-  const activeNoteIndex = LEARNING_NOTES.findIndex((n) => n.id === selectedNoteId);
+  const normalizedSelectedId = selectedNoteId === 'D01-A01' ? 'A01' : selectedNoteId;
+  const activeNoteIndex = LEARNING_NOTES.findIndex((n) => n.id === normalizedSelectedId);
   const activeNote: LearningNote =
     activeNoteIndex !== -1 ? LEARNING_NOTES[activeNoteIndex] : LEARNING_NOTES[0];
 
@@ -64,13 +59,10 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
     setCompletedNotes((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const handleSelectQuizOption = (questionId: string, option: string) => {
-    setQuizAnswers((prev) => ({ ...prev, [questionId]: option }));
-  };
-
   const handleOpenNote = (noteId: string) => {
     setSelectedNoteId(noteId);
     setViewMode('reader');
+    setPurposeExpanded(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -278,46 +270,6 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                   {completedNotes[activeNote.id] ? 'Mastered ✓' : 'Mark Done'}
                 </span>
               </button>
-
-              <button
-                onClick={() => onStartEvaluation(activeNote.id)}
-                className="neon-btn-primary px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-md hover:scale-105 transition-all cursor-pointer"
-              >
-                <span>Take Test</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Quick Switcher Ribbon: "Which FR do you want next?" */}
-          <div className="p-4 rounded-2xl bg-white border-2 border-slate-200/90 shadow-sm space-y-2.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-mono font-black uppercase text-slate-700 flex items-center gap-1.5">
-                <Zap className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Jump to Any Note / Which Topic Do You Want Next?</span>
-              </span>
-              <span className="text-[11px] font-mono text-slate-500 font-bold">
-                {LEARNING_NOTES.length} Topics Available
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              {LEARNING_NOTES.map((n) => {
-                const isActive = n.id === activeNote.id;
-                return (
-                  <button
-                    key={n.id}
-                    onClick={() => handleOpenNote(n.id)}
-                    title={`${n.id}: ${n.title}`}
-                    className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-black transition-all flex items-center gap-1 cursor-pointer ${isActive
-                      ? 'bg-emerald-600 text-white shadow-md ring-2 ring-emerald-400/40 scale-105'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300'
-                      }`}
-                  >
-                    <span>{n.id}</span>
-                  </button>
-                );
-              })}
             </div>
           </div>
 
@@ -360,11 +312,11 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                     </a>
                   )}
                   <button
-                    onClick={() => onStartEvaluation(activeNote.id)}
+                    onClick={() => onStartEvaluation(activeNote.id, 'evaluation')}
                     className="neon-btn-primary px-5 py-3 rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-md hover:scale-105 transition-all cursor-pointer"
                   >
                     <Sparkles className="w-4 h-4" />
-                    <span>Take Topic Test</span>
+                    <span>Take Evaluation Test</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -392,11 +344,17 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                   </span>
                   <span className="font-black text-slate-900">{activeNote.estimatedStudyTime}</span>
                 </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 block uppercase font-bold">
+                <div
+                  className="col-span-2 sm:col-span-1 cursor-pointer group"
+                  onClick={() => setPurposeExpanded(p => !p)}
+                >
+                  <span className="text-[10px] text-slate-500 block uppercase font-bold flex items-center gap-1">
                     Core Purpose
+                    <span className="text-emerald-500 text-[9px] font-bold group-hover:underline">
+                      {purposeExpanded ? '▲ collapse' : '▼ read more'}
+                    </span>
                   </span>
-                  <span className="font-black text-slate-900 truncate block" title={activeNote.purpose}>
+                  <span className={`font-black text-slate-900 block leading-snug transition-all ${purposeExpanded ? '' : 'truncate'}`}>
                     {activeNote.purpose}
                   </span>
                 </div>
@@ -717,144 +675,96 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
             </section>
           )}
 
-          {/* Practice Questions with Instant Quiz Feedback */}
-          {activeNote.practiceQuestions && activeNote.practiceQuestions.length > 0 && (
-            <section className="space-y-4">
-              <h2 className="text-xl font-black text-slate-950 flex items-center gap-2.5">
-                <span className="w-8 h-8 rounded-xl bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs flex items-center justify-center font-mono font-black">
-                  ?
-                </span>
-                <span>Interactive Knowledge Check</span>
-              </h2>
+          {/* Practice Test Launcher Card (Redirects to Evaluation -> Part 02: Practice Drills) */}
+          {activeNote.practiceQuestions && activeNote.practiceQuestions.length > 0 && (() => {
+            const pQuestions = activeNote.practiceQuestions;
+            const counts = {
+              conceptual: pQuestions.filter((q) => q.type === 'conceptual').length,
+              predict_output: pQuestions.filter((q) => q.type === 'predict_output').length,
+              find_error: pQuestions.filter((q) => q.type === 'find_error').length,
+              coding: pQuestions.filter((q) => q.type === 'coding').length
+            };
+            const savedProgress = loadTopicPracticeStore()[activeNote.id];
+            const attemptedCount = savedProgress
+              ? pQuestions.filter((q) => savedProgress.submitted?.[q.id]).length
+              : 0;
+            const gotItCount = savedProgress
+              ? pQuestions.filter((q) => savedProgress.ratings?.[q.id] === 'got_it').length
+              : 0;
 
-              <div className="space-y-4">
-                {activeNote.practiceQuestions.map((q, idx) => {
-                  const selectedOption = quizAnswers[q.id];
-                  const isAnswered = selectedOption !== undefined;
-                  const isCorrect = selectedOption === q.correctAnswer;
-                  const isRevealed = Boolean(revealedAnswers[q.id]);
+            return (
+              <section className="space-y-4">
+                <h2 className="text-xl font-black text-slate-950 flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-xl bg-blue-100 border border-blue-300 text-blue-900 text-xs flex items-center justify-center font-mono font-black">
+                    ?
+                  </span>
+                  <span>Module Practice Test</span>
+                </h2>
 
-                  return (
-                    <div
-                      key={q.id}
-                      className="bg-white p-6 rounded-3xl border-2 border-slate-200 shadow-sm space-y-4"
-                    >
-                      <div className="flex items-start justify-between gap-4">
-                        <h4 className="text-sm font-black text-slate-950 leading-snug">
-                          {idx + 1}. {q.question}
-                        </h4>
+                <div className="bg-gradient-to-br from-blue-50 via-white to-emerald-50 p-6 sm:p-8 rounded-3xl border-2 border-blue-200 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-mono font-black uppercase px-2.5 py-0.5 rounded-md bg-blue-600 text-white">
+                        {pQuestions.length} Practice Questions
+                      </span>
+                      <span className="text-xs font-mono font-bold text-slate-600">
+                        Ungraded &bull; Write Your Answer First → Reveal Explanation
+                      </span>
+                    </div>
 
-                        {isAnswered && (
-                          <div
-                            className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-black flex items-center gap-1 uppercase ${isCorrect
-                              ? 'bg-emerald-100 text-emerald-950 border border-emerald-300'
-                              : 'bg-rose-100 text-rose-950 border border-rose-300'
-                              }`}
-                          >
-                            {isCorrect ? (
-                              <>
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                <span>Correct</span>
-                              </>
-                            ) : (
-                              <>
-                                <XCircle className="w-3.5 h-3.5 text-rose-600" />
-                                <span>Incorrect</span>
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
+                    <h3 className="text-lg sm:text-xl font-black text-slate-950">
+                      Ready to practice {activeNote.id} before Graded Evaluation?
+                    </h3>
+                    <p className="text-xs sm:text-sm text-slate-700 font-medium max-w-2xl leading-relaxed">
+                      Solve the full {activeNote.id} practice set in the Practice Test workspace—answer conceptual, trace-output, debug, and C++ coding exercises on your own first, then compare with official answers and explanations.
+                    </p>
 
-                      {q.codeSnippet && (
-                        <div className="rounded-2xl border-2 border-slate-300 bg-slate-950 overflow-hidden shadow-inner">
-                          <pre className="p-4 font-mono text-xs text-emerald-300 overflow-x-auto leading-relaxed">
-                            <code>{q.codeSnippet}</code>
-                          </pre>
-                        </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {counts.conceptual > 0 && (
+                        <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-mono font-bold text-slate-700">
+                          {counts.conceptual} Conceptual
+                        </span>
                       )}
-
-                      {q.options && (
-                        <div className="grid sm:grid-cols-2 gap-2.5 pt-1">
-                          {q.options.map((opt, optIdx) => {
-                            const isPicked = selectedOption === opt;
-                            const isThisCorrect = opt === q.correctAnswer;
-
-                            let btnStyle = 'border-2 border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold';
-
-                            if (isAnswered) {
-                              if (isThisCorrect) {
-                                btnStyle = 'border-2 border-emerald-500 bg-emerald-100 text-emerald-950 font-black ring-2 ring-emerald-500/30';
-                              } else if (isPicked && !isCorrect) {
-                                btnStyle = 'border-2 border-rose-400 bg-rose-50 text-rose-950 line-through font-bold';
-                              }
-                            }
-
-                            return (
-                              <button
-                                key={optIdx}
-                                onClick={() => handleSelectQuizOption(q.id, opt)}
-                                className={`p-3 rounded-xl border text-left text-xs transition-all flex items-start gap-2.5 ${btnStyle}`}
-                              >
-                                <span className="w-5 h-5 rounded-full bg-slate-200 flex items-center justify-center text-[10px] font-mono font-black text-slate-700 flex-shrink-0 mt-0.5">
-                                  {String.fromCharCode(65 + optIdx)}
-                                </span>
-                                <span>{opt}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
+                      {counts.predict_output > 0 && (
+                        <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-mono font-bold text-slate-700">
+                          {counts.predict_output} Predict Output
+                        </span>
                       )}
-
-                      {!q.options && (
-                        <div>
-                          <button
-                            type="button"
-                            onClick={() => toggleRevealAnswer(q.id)}
-                            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                          >
-                            {isRevealed ? (
-                              <>
-                                <EyeOff className="w-3.5 h-3.5 text-slate-600" />
-                                <span>Hide Answer &amp; Explanation</span>
-                              </>
-                            ) : (
-                              <>
-                                <Eye className="w-3.5 h-3.5 text-emerald-700" />
-                                <span>Show Answer &amp; Explanation</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
+                      {counts.find_error > 0 && (
+                        <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-mono font-bold text-slate-700">
+                          {counts.find_error} Find Error
+                        </span>
                       )}
-
-                      {/* Explanation Box */}
-                      {(isAnswered || (!q.options && isRevealed)) && (
-                        <div
-                          className={`p-4 rounded-xl border-2 text-xs font-mono space-y-1.5 ${isCorrect || !q.options
-                            ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                            : 'bg-rose-50 border-rose-300 text-rose-950'
-                            }`}
-                        >
-                          <span className="font-black block uppercase tracking-wider text-[10px]">
-                            Answer &amp; Explanation:
-                          </span>
-                          {!q.options && q.correctAnswer && (
-                            <p className="font-mono text-xs font-black text-emerald-900 whitespace-pre-line">
-                              {q.correctAnswer}
-                            </p>
-                          )}
-                          <p className="font-sans leading-relaxed font-semibold text-slate-800 whitespace-pre-line">
-                            {q.explanation}
-                          </p>
-                        </div>
+                      {counts.coding > 0 && (
+                        <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-mono font-bold text-slate-700">
+                          {counts.coding} Coding
+                        </span>
+                      )}
+                      {attemptedCount > 0 && (
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-100 border border-emerald-300 text-xs font-mono font-black text-emerald-900">
+                          Progress: {attemptedCount}/{pQuestions.length} Attempted &bull; {gotItCount} Correct ✓
+                        </span>
                       )}
                     </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onStartEvaluation(activeNote.id, 'practice')}
+                    className="px-6 py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2.5 shadow-md hover:scale-105 transition-all flex-shrink-0 cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>
+                      {attemptedCount > 0
+                        ? `Continue ${activeNote.id} Practice Test`
+                        : `Start ${activeNote.id} Practice Test`}
+                    </span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </section>
+            );
+          })()}
 
           {/* Quick Revision Cheatsheet */}
           {activeNote.quickRevision && (
@@ -962,8 +872,8 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                 </div>
 
                 <button
-                  onClick={() => onStartEvaluation(activeNote.id)}
-                  className="neon-btn-primary px-6 py-3 rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-md hover:scale-105 transition-all flex-shrink-0"
+                  onClick={() => onStartEvaluation(activeNote.id, 'evaluation')}
+                  className="neon-btn-primary px-6 py-3 rounded-xl text-xs font-extrabold flex items-center gap-2 shadow-md hover:scale-105 transition-all flex-shrink-0 cursor-pointer"
                 >
                   <Sparkles className="w-4 h-4 text-white" />
                   <span>Take Evaluation Test</span>

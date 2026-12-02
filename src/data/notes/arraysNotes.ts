@@ -5,7 +5,7 @@ export const ARRAYS_NOTES: LearningNote[] = [
   // A01: Introduction to Arrays and Basic Operations (27-Page PDF)
   // =========================================================================
   {
-    id: 'D01-A01',
+    id: 'A01',
     category: 'core_dsa',
     moduleId: 'arrays',
     moduleName: 'Arrays & Contiguous Memory',
@@ -5141,8 +5141,8 @@ int main() {
       ]
     },
     furtherLearning: {
-      nextTopic: 'A06 — Advanced Array Problems',
-      nextTopicId: 'A06',
+      nextTopic: 'A05 — Array Problem-Solving Techniques',
+      nextTopicId: 'A05',
       references: [
         { title: 'GeeksforGeeks — Prefix Sum Array', url: 'https://www.geeksforgeeks.org/prefix-sum-array-implementation-applications-competitive-programming/' },
         { title: 'GeeksforGeeks — Reversal algorithm for array rotation', url: 'https://www.geeksforgeeks.org/program-for-array-rotation-continued-reversal-algorithm/' }
@@ -5151,6 +5151,1251 @@ int main() {
     pdfDownload: {
       path: 'https://abmjgjyniyynjiftzlwd.supabase.co/storage/v1/object/public/course-notes/A04 - Subarrays and Array Transformations.pdf',
       filename: 'A04 - Subarrays and Array Transformations.pdf'
+    }
+  },
+
+  // =========================================================================
+  // A05: Array Problem-Solving Techniques (40-Page PDF)
+  // =========================================================================
+  {
+    id: 'A05',
+    category: 'core_dsa',
+    moduleId: 'arrays',
+    moduleName: 'Arrays & Contiguous Memory',
+    title: 'A05 — Array Problem-Solving Techniques',
+    subtitle: 'Module: Arrays | Language: C++ (C++17) | Concepts Covered: AR-C19 to AR-C22',
+    language: 'C++ (C++17)',
+    level: 'Intermediate',
+    estimatedStudyTime: '90–110 mins',
+    purpose: 'Master four core array problem-solving patterns: Two-Pointer Technique (AR-C19), Fixed- and Variable-Size Sliding Windows (AR-C20), Frequency Counting and Basic Hashing with unordered_map (AR-C21), and In-Place Array Operations (AR-C22).',
+    keyMotto: 'Replace O(n²) nested comparisons and O(n) extra-array copies with O(n) pointer movement, incremental sliding-window updates, O(1) hash-map lookups, and O(1)-space in-place transformations.',
+    conceptTags: [
+      'AR-C19',
+      'AR-C20',
+      'AR-C21',
+      'AR-C22',
+      'two_pointers',
+      'sliding_window',
+      'frequency_counting',
+      'hashing',
+      'unordered_map',
+      'in_place_operations'
+    ],
+    prerequisiteTags: [
+      'AR-C05',
+      'AR-C08',
+      'AR-C14',
+      'AR-C16',
+      'AR-C18'
+    ],
+    recommendedWhen: [
+      'Finding pairs in a sorted array, checking palindromes, or merging two sorted arrays in O(n)',
+      'Computing maximum sum or average of fixed-size windows, or shortest subarray with sum >= target',
+      'Counting element frequencies, finding the most frequent element, or finding the first non-repeating element',
+      'Swapping, removing elements, partitioning even/odd values, or reversing arrays in-place with O(1) auxiliary space'
+    ],
+    learningObjectives: [
+      'Understand the two-pointer technique and identify problems where it can be applied.',
+      'Solve pair-related array problems using two pointers.',
+      'Understand fixed-size and variable-size sliding windows.',
+      'Solve subarray problems using the sliding-window technique.',
+      'Count element frequencies using arrays and hash maps.',
+      'Understand basic hashing and its applications in array problems.',
+      'Perform in-place array operations without creating an additional array.',
+      'Analyze the time and auxiliary space complexity of these techniques.'
+    ],
+    prerequisites: [
+      'Array declaration, indexing, and traversal (A01 & A02)',
+      'Basic array problem solving and subarray fundamentals (A03 & A04)'
+    ],
+    introduction: {
+      whatIsIt: 'A05 introduces four foundational array problem-solving techniques—Two Pointers (AR-C19), Sliding Window (AR-C20), Frequency Counting & Basic Hashing (AR-C21), and In-Place Array Operations (AR-C22)—that reduce unnecessary comparisons, avoid recalculating overlapping ranges, and minimize extra memory usage.',
+      whyNeeded: [
+        'Two pointers move two tracked indices intelligently instead of checking all O(n²) pairs.',
+        'Sliding windows update the previous window result using NewSum = PreviousSum − OutgoingElement + IncomingElement in O(1) per step.',
+        'Hashing with std::unordered_map handles negative and wide-range integer keys where direct frequency arrays fail.',
+        'In-place operations modify the original array directly in O(1) auxiliary space.'
+      ],
+      analogy: 'Instead of re-summing every item in a 3-seat train car every time the train shifts by one seat, subtract the person who stepped off at the back and add the person who stepped on at the front.'
+    },
+    sections: [
+      {
+        id: 'a05-ar-c19-two-pointer-pair-sum',
+        title: 'AR-C19 (2.1–2.3): Two-Pointer Technique, Types & Pair Sum',
+        content: `2. AR-C19 — TWO-POINTER TECHNIQUE
+
+2.1 What Is the Two-Pointer Technique?
+The two-pointer technique is an array problem-solving approach that uses two variables, called pointers, to track different positions in an array. These pointers can move towards each other, move in the same direction, or move at different speeds depending on the problem. Instead of checking every possible combination of elements, we use two pointers to reduce unnecessary comparisons.
+Example: Array: 10 20 30 40 50 (L at left, R at right; both identify positions in the same array and move according to problem conditions).
+
+2.2 Types of Two-Pointer Approaches
+A. Opposite-Direction Pointers: One pointer starts at the beginning, and the other starts at the end. They move towards each other.
+Common applications: Finding a pair with a target sum in a sorted array; Checking whether an array is a palindrome; Reversing an array; Finding pairs that satisfy a given condition.
+
+B. Same-Direction Pointers: Both pointers start from the beginning or from different positions and move forward.
+Common applications: Removing duplicates from a sorted array; Moving selected elements to the beginning; Merging or processing sorted sequences; Maintaining a range of valid elements.
+
+C. Fast and Slow Pointers: Two pointers move in the same direction but at different speeds (e.g., slow moves 1 position at a time, fast moves 2 positions at a time). Especially useful in linked lists, and also used in some array-processing problems.
+
+2.3 Finding a Pair with a Given Sum
+Problem: Given a sorted array and a target value, determine whether two elements add up to the target.
+Example: Array: 10 20 30 40 50, Target = 70 -> Possible pair: 20 + 50 = 70.
+
+Approach 1: Brute Force (Algorithm)
+1. Select an element using the first loop.
+2. Select another element using the second loop.
+3. Calculate their sum.
+4. If the sum equals the target, report the pair.
+5. If no pair matches, report that no pair exists.
+Complexity: Time O(n²) worst case, Auxiliary space O(1).
+
+Approach 2: Two Pointers (Algorithm)
+1. Initialize left = 0.
+2. Initialize right = n - 1.
+3. Calculate the sum of the elements at both pointers.
+4. If the sum equals the target, the pair is found.
+5. If the sum is smaller than the target, move left forward.
+6. If the sum is greater than the target, move right backward.
+7. Continue until the pointers meet or cross.
+
+Why Do We Move the Pointers?
+Initially on [10, 20, 30, 40, 50] with Target = 70: 10 + 50 = 60 (smaller than 70). Since the array is sorted, moving the left pointer forward increases the selected value: 20 + 50 = 70 (target found).
+Complexity: Time O(n), Auxiliary space O(1).
+
+Important: The opposite-direction two-pointer method described here requires a sorted array. For an unsorted array, the same pointer movement rules cannot be assumed.`,
+        dryRunTable: {
+          headers: ['Left value', 'Right value', 'Sum', 'Action'],
+          rows: [
+            ['10', '50', '60', 'Move left forward'],
+            ['20', '50', '70', 'Pair found']
+          ]
+        },
+        comparisonTable: {
+          headers: ['Approach', 'Time complexity', 'Auxiliary space'],
+          rows: [
+            ['Brute force', 'O(n²)', 'O(1)'],
+            ['Two pointers', 'O(n)', 'O(1)']
+          ]
+        },
+        codeBlocks: [
+          {
+            caption: '2.3 Approach 1: Brute Force Pair Sum',
+            code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int arr[] = {10, 20, 30, 40, 50};
+    int n = 5;
+    int target = 70;
+
+    bool found = false;
+
+    for (int i = 0; i < n; i++) {
+
+        for (int j = i + 1; j < n; j++) {
+
+            if (arr[i] + arr[j] == target) {
+
+                cout << "Pair found: "
+                     << arr[i] << " and " << arr[j];
+
+                found = true;
+                break;
+            }
+        }
+
+        if (found) {
+            break;
+        }
+    }
+
+    if (!found) {
+        cout << "No pair found";
+    }
+
+    return 0;
+}`,
+            expectedOutput: 'Pair found: 20 and 50',
+            explanation: 'Checks every pair (i, j) with j > i using nested loops in O(n²) worst-case time and O(1) space.'
+          },
+          {
+            caption: '2.3 Approach 2: Two Pointers Pair Sum (Sorted Array)',
+            code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int arr[] = {10, 20, 30, 40, 50};
+    int n = 5;
+    int target = 70;
+
+    int left = 0;
+    int right = n - 1;
+
+    bool found = false;
+
+    while (left < right) {
+
+        int sum = arr[left] + arr[right];
+
+        if (sum == target) {
+
+            cout << "Pair found: "
+                 << arr[left] << " and " << arr[right];
+
+            found = true;
+            break;
+        }
+
+        else if (sum < target) {
+            left++;
+        }
+
+        else {
+            right--;
+        }
+    }
+
+    if (!found) {
+        cout << "No pair found";
+    }
+
+    return 0;
+}`,
+            expectedOutput: 'Pair found: 20 and 50',
+            explanation: 'Moves left++ when sum < target and right-- when sum > target on a sorted array in O(n) time and O(1) space.'
+          }
+        ]
+      },
+      {
+        id: 'a05-ar-c19-palindrome-merge',
+        title: 'AR-C19 (2.4–2.6): Palindrome Check, Merging Sorted Arrays & Usage Criteria',
+        content: `2.4 Checking Whether an Array Is a Palindrome
+An array is a palindrome if it reads the same from left to right and right to left.
+Example: Array: 1 2 3 2 1, Reverse: 1 2 3 2 1 -> Result: Palindrome.
+
+Algorithm:
+1. Set the left pointer to index 0.
+2. Set the right pointer to index n - 1.
+3. Compare the elements at both pointers.
+4. If they are different, the array is not a palindrome.
+5. Otherwise, move the left pointer forward and the right pointer backward.
+6. If all comparisons match, the array is a palindrome.
+Complexity: Time O(n), Auxiliary space O(1).
+
+2.5 Two Pointers for Merging Two Sorted Arrays
+Two pointers can also help combine two sorted arrays into one sorted array.
+Example: Array 1: 10 30 50, Array 2: 20 40 60 -> Merged: 10 20 30 40 50 60.
+
+Algorithm:
+1. Initialize one pointer for each input array.
+2. Compare the elements at both pointers.
+3. Copy the smaller element into the result array.
+4. Move the pointer of the array from which the element was selected.
+5. Repeat until one array is exhausted.
+6. Copy the remaining elements from the other array.
+Complexity: Time O(n + m), Auxiliary space O(n + m) for the result array.
+
+2.6 When Should We Use Two Pointers?
+Use the two-pointer technique when:
+1. A problem involves comparing two positions in an array.
+2. A sorted array allows pointer movement to eliminate unnecessary comparisons.
+3. A range must be processed without repeatedly scanning the same elements.
+4. Elements need to be compared from opposite ends.
+5. Two sorted arrays need to be processed together.
+
+Key takeaway: Two pointers reduce unnecessary comparisons by carefully moving two positions according to the problem's conditions.`,
+        dryRunTable: {
+          headers: ['Left index', 'Right index', 'Comparison', 'Result'],
+          rows: [
+            ['0', '4', '1 == 1', 'Match'],
+            ['1', '3', '2 == 2', 'Match'],
+            ['2', '2', 'Pointers meet', 'Stop']
+          ]
+        },
+        codeBlocks: [
+          {
+            caption: '2.4 Checking Whether an Array Is a Palindrome',
+            code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int arr[] = {1, 2, 3, 2, 1};
+    int n = 5;
+
+    int left = 0;
+    int right = n - 1;
+
+    bool palindrome = true;
+
+    while (left < right) {
+
+        if (arr[left] != arr[right]) {
+            palindrome = false;
+            break;
+        }
+
+        left++;
+        right--;
+    }
+
+    if (palindrome) {
+        cout << "Array is a palindrome";
+    }
+    else {
+        cout << "Array is not a palindrome";
+    }
+
+    return 0;
+}`,
+            expectedOutput: 'Array is a palindrome',
+            explanation: 'Compares symmetric pairs from both ends inward in O(n) time and O(1) space.'
+          },
+          {
+            caption: '2.5 Two Pointers for Merging Two Sorted Arrays',
+            code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int a[] = {10, 30, 50};
+    int b[] = {20, 40, 60};
+
+    int n = 3;
+    int m = 3;
+
+    int result[6];
+
+    int i = 0;
+    int j = 0;
+    int k = 0;
+
+    while (i < n && j < m) {
+
+        if (a[i] <= b[j]) {
+            result[k] = a[i];
+            i++;
+        }
+        else {
+            result[k] = b[j];
+            j++;
+        }
+
+        k++;
+    }
+
+    while (i < n) {
+        result[k] = a[i];
+        i++;
+        k++;
+    }
+
+    while (j < m) {
+        result[k] = b[j];
+        j++;
+        k++;
+    }
+
+    cout << "Merged array: ";
+
+    for (int x = 0; x < n + m; x++) {
+        cout << result[x] << " ";
+    }
+}`,
+            expectedOutput: 'Merged array: 10 20 30 40 50 60',
+            explanation: 'Walks i through a[] and j through b[] in O(n + m) time and O(n + m) auxiliary space.'
+          }
+        ]
+      },
+      {
+        id: 'a05-ar-c20-fixed-sliding-window',
+        title: 'AR-C20 (3.1–3.4): Sliding-Window Technique & Fixed-Size Windows',
+        content: `3. AR-C20 — SLIDING-WINDOW TECHNIQUE
+
+3.1 What Is the Sliding-Window Technique?
+The sliding-window technique is used to process a continuous portion of an array. A window represents a selected range of consecutive elements. Instead of recalculating the result for every new range, we update the previous window's result by removing the element that leaves the window and adding the new element that enters it.
+Example: Array: 2 4 6 8 10 with window size 3 -> Window 1: [2 4 6], slide right -> [4 6 8], slide again -> [6 8 10]. Window size remains 3.
+
+3.2 Types of Sliding Windows
+A. Fixed-Size Sliding Window: The window size remains constant (e.g., maximum sum of a subarray of size k, average of every continuous group of k elements, minimum sum of a subarray of size k).
+B. Variable-Size Sliding Window: The window size changes depending on a condition (e.g., smallest subarray with sum >= target, longest subarray satisfying a particular condition, longest substring without repeating characters). The window expands or shrinks until the required condition is satisfied.
+
+3.3 Maximum Sum of a Subarray of Size K
+Problem: Given an array and a number k, find the maximum sum among all continuous subarrays of exactly k elements.
+Example: Array: 2 1 5 1 3 2, k = 3. Windows: [2,1,5]=8, [1,5,1]=7, [5,1,3]=9, [1,3,2]=6 -> Maximum sum = 9.
+
+Approach 1: Brute Force (Time: O(n × k), Auxiliary space: O(1))
+1. Select every possible starting position.
+2. Calculate the sum of the next k elements.
+3. Compare the sum with the maximum found so far.
+4. Return the maximum.
+
+Approach 2: Fixed-Size Sliding Window (Time: O(n), Auxiliary space: O(1))
+Formula: NewSum = PreviousSum − OutgoingElement + IncomingElement
+Algorithm:
+1. Calculate the sum of the first k elements.
+2. Store it as the initial window sum.
+3. Initialize the maximum sum with this value.
+4. Move the window one position at a time.
+5. Subtract the element leaving the window.
+6. Add the new element entering the window.
+7. Update the maximum sum.
+8. Return the maximum.
+
+3.4 Finding the Average of Every Window of Size K
+Example: Array: 2 4 6 8 10, k = 2 -> Windows: [2,4] sum 6 avg 3; [4,6] sum 10 avg 5; [6,8] sum 14 avg 7; [8,10] sum 18 avg 9. Time: O(n), Auxiliary space: O(1).`,
+        dryRunTable: {
+          headers: ['Window', 'Calculation', 'Window sum', 'Maximum'],
+          rows: [
+            ['2, 1, 5', 'Initial sum', '8', '8'],
+            ['1, 5, 1', '8 - 2 + 1', '7', '8'],
+            ['5, 1, 3', '7 - 1 + 3', '9', '9'],
+            ['1, 3, 2', '9 - 5 + 2', '6', '9']
+          ]
+        },
+        comparisonTable: {
+          headers: ['Approach', 'Time complexity', 'Auxiliary space'],
+          rows: [
+            ['Brute force', 'O(n × k)', 'O(1)'],
+            ['Sliding window', 'O(n)', 'O(1)']
+          ]
+        },
+        codeBlocks: [
+          {
+            caption: '3.3 Approach 1: Brute Force Maximum Sum of Size K',
+            code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int arr[] = {2, 1, 5, 1, 3, 2};
+    int n = 6;
+    int k = 3;
+
+    int maxSum = arr[0] + arr[1] + arr[2];
+
+    for (int i = 0; i <= n - k; i++) {
+
+        int sum = 0;
+
+        for (int j = i; j < i + k; j++) {
+            sum += arr[j];
+        }
+
+        if (sum > maxSum) {
+            maxSum = sum;
+        }
+    }
+
+    cout << "Maximum sum = " << maxSum;
+
+    return 0;
+}`,
+            expectedOutput: 'Maximum sum = 9',
+            explanation: 'Recomputes each k-element window from scratch in O(n × k) time and O(1) space.'
+          },
+          {
+            caption: '3.3 Approach 2: Fixed-Size Sliding Window Maximum Sum',
+            code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int arr[] = {2, 1, 5, 1, 3, 2};
+    int n = 6;
+    int k = 3;
+
+    if (k <= 0 || k > n) {
+        cout << "Invalid window size";
+        return 0;
+    }
+
+    int windowSum = 0;
+
+    for (int i = 0; i < k; i++) {
+        windowSum += arr[i];
+    }
+
+    int maxSum = windowSum;
+
+    for (int i = k; i < n; i++) {
+
+        windowSum = windowSum - arr[i - k] + arr[i];
+
+        if (windowSum > maxSum) {
+            maxSum = windowSum;
+        }
+    }
+
+    cout << "Maximum sum = " << maxSum;
+
+    return 0;
+}`,
+            expectedOutput: 'Maximum sum = 9',
+            explanation: 'Validates 0 < k <= n, builds first window, then slides in O(1) per element for O(n) total time.'
+          },
+          {
+            caption: '3.4 Average of Every Window of Size K',
+            code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int arr[] = {2, 4, 6, 8, 10};
+    int n = 5;
+    int k = 2;
+
+    if (k <= 0 || k > n) {
+        cout << "Invalid window size";
+        return 0;
+    }
+
+    int windowSum = 0;
+
+    for (int i = 0; i < k; i++) {
+        windowSum += arr[i];
+    }
+
+    cout << "Averages: ";
+    cout << (double)windowSum / k << " ";
+
+    for (int i = k; i < n; i++) {
+
+        windowSum = windowSum - arr[i - k] + arr[i];
+
+        cout << (double)windowSum / k << " ";
+    }
+
+    return 0;
+}`,
+            expectedOutput: 'Averages: 3 5 7 9',
+            explanation: 'Uses (double)windowSum / k after each O(1) window shift.'
+          }
+        ]
+      },
+      {
+        id: 'a05-ar-c20-variable-sliding-window',
+        title: 'AR-C20 (3.5–3.6): Variable-Size Sliding Window & Usage Criteria',
+        content: `3.5 Variable-Size Sliding Window
+In a variable-size sliding window, the window expands or shrinks according to a condition. Unlike a fixed-size window, its size is not predetermined.
+
+Example: Smallest Subarray with Sum Greater Than or Equal to a Target
+Problem: Given an array of positive integers and a target sum, find the minimum length of a continuous subarray whose sum is greater than or equal to the target.
+Example: Array: 2 3 1 2 4 3, Target = 7. Qualifying subarrays include 2+3+1+2=8, 3+1+2+4=10, 4+3=7. Shortest is [4, 3] -> Minimum length = 2.
+
+Algorithm:
+1. Initialize two pointers: left = 0, right = 0.
+2. Maintain a variable windowSum.
+3. Expand the window by adding the element at right.
+4. When the sum becomes greater than or equal to the target:
+   • Update the minimum window length.
+   • Remove the element at left from the sum.
+   • Move left forward to shrink the window.
+5. Continue until all possible right positions are processed.
+6. If no valid window exists, report that no qualifying subarray was found.
+
+Complexity:
+• Time: O(n). Although there is a nested while loop, each pointer moves forward at most n times. Therefore, the overall time complexity is O(n).
+• Auxiliary space: O(1).
+
+Important limitation: This particular shrinking-window method assumes all array elements are positive. With negative numbers, removing an element does not always decrease the window sum, so this method is not generally correct.
+
+3.6 When Should We Use Sliding Windows?
+Use sliding windows when:
+1. A problem involves continuous elements.
+2. A fixed-size range must be processed repeatedly.
+3. A subarray must satisfy a particular condition.
+4. Previous window calculations can be reused.
+5. The problem asks for the maximum, minimum, sum, or average of continuous ranges.
+
+Key takeaway: Sliding windows reduce repeated calculations by updating the result as the window moves.`,
+        dryRunTable: {
+          headers: ['Right element', 'Window', 'Sum', 'Action'],
+          rows: [
+            ['2', '2', '2', 'Expand'],
+            ['3', '2, 3', '5', 'Expand'],
+            ['1', '2, 3, 1', '6', 'Expand'],
+            ['2', '2, 3, 1, 2', '8', 'Valid; shrink'],
+            ['4', '3, 1, 2, 4', '10', 'Valid; shrink'],
+            ['3', '4, 3', '7', 'Valid; minimum length 2']
+          ]
+        },
+        codeBlocks: [
+          {
+            caption: '3.5 Smallest Subarray with Sum >= Target (Positive Integers)',
+            code: `#include <iostream>
+#include <climits>
+using namespace std;
+
+int main() {
+    int arr[] = {2, 3, 1, 2, 4, 3};
+    int n = 6;
+    int target = 7;
+
+    int left = 0;
+    int windowSum = 0;
+
+    int minLength = INT_MAX;
+
+    for (int right = 0; right < n; right++) {
+
+        windowSum += arr[right];
+
+        while (windowSum >= target) {
+
+            int length = right - left + 1;
+
+            if (length < minLength) {
+                minLength = length;
+            }
+
+            windowSum -= arr[left];
+            left++;
+        }
+    }
+
+    if (minLength == INT_MAX) {
+        cout << "No qualifying subarray found";
+    }
+    else {
+        cout << "Minimum length = " << minLength;
+    }
+
+    return 0;
+}`,
+            expectedOutput: 'Minimum length = 2',
+            explanation: 'Expands right across n elements and shrinks left monotonically while windowSum >= target in O(n) total time.'
+          }
+        ]
+      },
+      {
+        id: 'a05-ar-c21-frequency-and-hashing',
+        title: 'AR-C21 (4.1–4.5): Frequency Counting, Frequency Arrays & Basic Hashing',
+        content: `4. AR-C21 — FREQUENCY COUNTING AND BASIC HASHING
+
+4.1 What Is Frequency Counting?
+Frequency counting means determining how many times each distinct element appears in an array (e.g., [10, 20, 10, 30, 20, 10] -> 10:3, 20:2, 30:1). Useful for finding duplicate elements, unique elements, counting occurrences, identifying the most frequent element, and solving problems involving repeated values.
+
+4.2 Frequency Counting Using Nested Loops
+Algorithm:
+1. Traverse the array.
+2. Check whether the current element has already been processed (visited[i]).
+3. If it has not been processed, count its occurrences.
+4. Print the element and its frequency.
+5. Continue until all distinct values have been processed.
+Complexity: Time O(n²), Auxiliary space O(n) for the visited array.
+
+4.3 Frequency Counting Using an Array
+If the values are within a small, known, non-negative range, we can use another array to store their frequencies (e.g., [1, 2, 1, 3, 2, 1] -> freq = [0, 3, 2, 1]).
+Algorithm:
+1. Create a frequency array initialized with zeros.
+2. Traverse the original array.
+3. For each value, increment the corresponding frequency position (freq[arr[i]]++).
+4. Traverse the frequency array and print values with frequency > 0.
+Complexity: Time O(n + M) where M is the size of the frequency array, Auxiliary space O(M).
+Limitation: This method requires values that can be used safely as array indices. It is not suitable for arbitrary negative values or extremely large values without additional mapping.
+
+4.4 What Is Hashing?
+Hashing is a technique that uses a hash function to map a key to a location or bucket where its associated information can be stored. In C++, hash-based containers such as unordered_map use hashing to store key-value pairs (key = array element, value = frequency). Unlike a normal frequency array, a hash map can handle negative values and a wide range of integer values.
+
+4.5 Frequency Counting Using unordered_map
+Understanding:
+• unordered_map<int, int> freq; creates a hash map where first int is key and second int is value.
+• freq[arr[i]]++; increments the frequency; if the key does not exist, it is inserted with an initial value of zero before being incremented.
+• Iteration order may vary because unordered_map does not maintain sorted or insertion order.
+Complexity for n elements: Average time O(n); Worst-case time can be O(n²) due to hash collisions and implementation details; Auxiliary space O(d), where d is the number of distinct elements.`,
+        codeBlocks: [
+          {
+            caption: '4.2 Frequency Counting Using Nested Loops',
+            code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int arr[] = {10, 20, 10, 30, 20, 10};
+    int n = 6;
+
+    bool visited[6] = {false};
+
+    for (int i = 0; i < n; i++) {
+
+        if (visited[i]) {
+            continue;
+        }
+
+        int count = 1;
+
+        for (int j = i + 1; j < n; j++) {
+
+            if (arr[i] == arr[j]) {
+                count++;
+                visited[j] = true;
+            }
+        }
+
+        cout << arr[i] << " occurs "
+             << count << " times" << endl;
+    }
+
+    return 0;
+}`,
+            expectedOutput: `10 occurs 3 times
+20 occurs 2 times
+30 occurs 1 times`,
+            explanation: 'Uses a visited[] array to skip already-counted elements in O(n²) time and O(n) space.'
+          },
+          {
+            caption: '4.3 Frequency Counting Using a Frequency Array',
+            code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int arr[] = {1, 2, 1, 3, 2, 1};
+    int n = 6;
+
+    int freq[4] = {0};
+
+    for (int i = 0; i < n; i++) {
+        freq[arr[i]]++;
+    }
+
+    for (int i = 0; i < 4; i++) {
+
+        if (freq[i] > 0) {
+            cout << i << " occurs "
+                 << freq[i] << " times" << endl;
+        }
+    }
+
+    return 0;
+}`,
+            expectedOutput: `1 occurs 3 times
+2 occurs 2 times
+3 occurs 1 times`,
+            explanation: 'Uses values directly as array indices when keys lie in a small non-negative range [0..3].'
+          },
+          {
+            caption: '4.5 Frequency Counting Using std::unordered_map',
+            code: `#include <iostream>
+#include <unordered_map>
+using namespace std;
+
+int main() {
+    int arr[] = {5, 10, 5, 20, 10, 5};
+    int n = 6;
+
+    unordered_map<int, int> freq;
+
+    for (int i = 0; i < n; i++) {
+        freq[arr[i]]++;
+    }
+
+    for (auto item : freq) {
+        cout << item.first << " occurs "
+             << item.second << " times" << endl;
+    }
+
+    return 0;
+}`,
+            expectedOutput: `20 occurs 1 times
+10 occurs 2 times
+5 occurs 3 times`,
+            explanation: 'Possible output (order may vary because unordered_map does not maintain sorted or insertion order).'
+          }
+        ]
+      },
+      {
+        id: 'a05-ar-c21-frequency-applications',
+        title: 'AR-C21 (4.6–4.8): Most Frequent Element, First Non-Repeating & Comparison',
+        content: `4.6 Finding the Most Frequent Element
+We can use frequency counting to identify the element that occurs most often.
+Example: Array: 4 2 4 3 2 4 5 -> Frequencies: 4->3, 2->2, 3->1, 5->1 -> Most frequent element = 4.
+Note: If multiple elements have the same highest frequency, this program returns the first element that reaches that frequency while scanning the input (because it uses strict >).
+Complexity: Average time O(n), Auxiliary space O(d).
+
+4.7 Finding the First Non-Repeating Element
+A non-repeating element is an element that appears exactly once. The first non-repeating element is the first such element in the original array.
+Example: Array: 4 5 1 2 1 4 -> Frequencies: 4->2, 5->1, 1->2, 2->1 -> First non-repeating element = 5.
+
+Algorithm:
+1. Create a frequency map.
+2. Traverse the array and count each element.
+3. Traverse the original array again (critical so original order is preserved, unlike iterating unordered_map directly).
+4. Find the first element whose frequency is one.
+5. Print the element.
+Complexity: Average time O(n), Auxiliary space O(d).
+
+4.8 Array-Based Frequency Counting vs Hashing
+Key takeaway: Frequency counting tells us how often elements occur. Hashing provides a flexible way to store and retrieve those frequencies.`,
+        comparisonTable: {
+          headers: ['Property', 'Frequency array', 'unordered_map'],
+          rows: [
+            ['Storage', 'Array indices', 'Key-value pairs'],
+            ['Suitable values', 'Small known index range', 'Wide range of keys'],
+            ['Negative values', 'Requires mapping', 'Supported'],
+            ['Frequency lookup', 'O(1)', 'O(1) average'],
+            ['Space', 'Depends on value range', 'Depends on distinct keys'],
+            ['Ordering', 'Index order', 'No guaranteed order']
+          ]
+        },
+        codeBlocks: [
+          {
+            caption: '4.6 Finding the Most Frequent Element',
+            code: `#include <iostream>
+#include <unordered_map>
+using namespace std;
+
+int main() {
+    int arr[] = {4, 2, 4, 3, 2, 4, 5};
+    int n = 7;
+
+    unordered_map<int, int> freq;
+
+    int maxFrequency = 0;
+    int mostFrequent = arr[0];
+
+    for (int i = 0; i < n; i++) {
+        freq[arr[i]]++;
+
+        if (freq[arr[i]] > maxFrequency) {
+            maxFrequency = freq[arr[i]];
+            mostFrequent = arr[i];
+        }
+    }
+
+    cout << "Most frequent element = "
+         << mostFrequent << endl;
+
+    cout << "Frequency = " << maxFrequency;
+
+    return 0;
+}`,
+            expectedOutput: `Most frequent element = 4
+Frequency = 3`,
+            explanation: 'Updates maxFrequency and mostFrequent in a single O(n) pass.'
+          },
+          {
+            caption: '4.7 Finding the First Non-Repeating Element',
+            code: `#include <iostream>
+#include <unordered_map>
+using namespace std;
+
+int main() {
+    int arr[] = {4, 5, 1, 2, 1, 4};
+    int n = 6;
+
+    unordered_map<int, int> freq;
+
+    for (int i = 0; i < n; i++) {
+        freq[arr[i]]++;
+    }
+
+    bool found = false;
+
+    for (int i = 0; i < n; i++) {
+
+        if (freq[arr[i]] == 1) {
+
+            cout << "First non-repeating element = "
+                 << arr[i];
+
+            found = true;
+            break;
+        }
+    }
+
+    if (!found) {
+        cout << "No non-repeating element found";
+    }
+
+    return 0;
+}`,
+            expectedOutput: 'First non-repeating element = 5',
+            explanation: 'Counts all elements first, then scans arr[] in original index order to find the first element with freq == 1.'
+          }
+        ]
+      },
+      {
+        id: 'a05-ar-c22-inplace-operations',
+        title: 'AR-C22 (5.1–5.4): In-Place Operations, Swapping, Removal & Even/Odd Partition',
+        content: `5. AR-C22 — IN-PLACE ARRAY OPERATIONS
+
+5.1 What Are In-Place Operations?
+An in-place operation modifies the original array directly without creating another array proportional to the input size (e.g., reversing [10, 20, 30, 40] directly into [40, 30, 20, 10]).
+
+Characteristics:
+1. The original array is modified.
+2. No additional array of size n is required.
+3. Auxiliary space is generally O(1).
+4. Some operations may use a few temporary variables.
+5. The array's physical capacity usually remains unchanged.
+
+Important: An in-place algorithm does not always mean zero extra memory. It means the algorithm uses only a limited amount of additional memory, typically O(1).
+
+5.2 Swapping Two Elements In-Place
+Exchanges values stored at two positions using a single temporary variable (e.g., swap index 0 and index 3 of [10, 20, 30, 40] -> [40, 20, 30, 10]). Time O(1), Auxiliary space O(1).
+
+5.3 Removing a Given Element In-Place (Write Pointer)
+Problem: Remove all occurrences of a specified value from an array. Since a fixed-size array cannot physically shrink, we maintain a new logical size.
+Approach: Write Pointer (position):
+1. Initialize position = 0.
+2. Traverse the original array.
+3. If the current element is not equal to the value to remove: copy it to arr[position] and increment position.
+4. The final value of position is the new logical size.
+Time: O(n), Auxiliary space: O(1).
+
+5.4 Partitioning Even and Odd Elements In-Place
+Partitioning means rearranging an array so that elements satisfying a condition are grouped together (even numbers before odd numbers).
+Approach: Two Pointers:
+1. Initialize left at 0, right at n - 1.
+2. Move left forward while arr[left] % 2 == 0.
+3. Move right backward while arr[right] % 2 != 0.
+4. If left < right, swap arr[left] and arr[right], then move both pointers inward.
+5. Repeat until pointers cross.
+Time: O(n), Auxiliary space: O(1).
+
+Important: This approach does not preserve the original relative order of even or odd elements.`,
+        dryRunTable: {
+          headers: ['Element visited', 'Action', 'Updated prefix'],
+          rows: [
+            ['10', 'Keep', '10'],
+            ['20', 'Remove', '10'],
+            ['30', 'Keep', '10, 30'],
+            ['20', 'Remove', '10, 30'],
+            ['40', 'Keep', '10, 30, 40'],
+            ['20', 'Remove', '10, 30, 40']
+          ]
+        },
+        codeBlocks: [
+          {
+            caption: '5.2 Swapping Two Elements In-Place',
+            code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int arr[] = {10, 20, 30, 40};
+
+    int i = 0;
+    int j = 3;
+
+    int temp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = temp;
+
+    cout << "Updated array: ";
+
+    for (int k = 0; k < 4; k++) {
+        cout << arr[k] << " ";
+    }
+
+    return 0;
+}`,
+            expectedOutput: 'Updated array: 40 20 30 10',
+            explanation: 'Swaps arr[0] and arr[3] using one temp variable in O(1) time and O(1) auxiliary space.'
+          },
+          {
+            caption: '5.3 Removing a Given Element In-Place (Write Pointer)',
+            code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int arr[] = {10, 20, 30, 20, 40, 20};
+    int n = 6;
+
+    int value = 20;
+    int position = 0;
+
+    for (int i = 0; i < n; i++) {
+
+        if (arr[i] != value) {
+
+            arr[position] = arr[i];
+            position++;
+        }
+    }
+
+    int newSize = position;
+
+    cout << "Updated array: ";
+
+    for (int i = 0; i < newSize; i++) {
+        cout << arr[i] << " ";
+    }
+
+    cout << "\\nNew logical size = " << newSize;
+
+    return 0;
+}`,
+            expectedOutput: `Updated array: 10 30 40 
+New logical size = 3`,
+            explanation: 'Maintains write pointer position for retained elements in O(n) time and O(1) auxiliary space.'
+          },
+          {
+            caption: '5.4 Partitioning Even and Odd Elements In-Place',
+            code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int arr[] = {10, 15, 20, 25, 30, 35};
+    int n = 6;
+
+    int left = 0;
+    int right = n - 1;
+
+    while (left < right) {
+
+        while (left < right && arr[left] % 2 == 0) {
+            left++;
+        }
+
+        while (left < right && arr[right] % 2 != 0) {
+            right--;
+        }
+
+        if (left < right) {
+
+            int temp = arr[left];
+            arr[left] = arr[right];
+            arr[right] = temp;
+
+            left++;
+            right--;
+        }
+    }
+
+    cout << "Partitioned array: ";
+
+    for (int i = 0; i < n; i++) {
+        cout << arr[i] << " ";
+    }
+
+    return 0;
+}`,
+            expectedOutput: 'Partitioned array: 10 30 20 25 15 35',
+            explanation: 'Possible output: partitions evens to the left and odds to the right in O(n) time and O(1) space without preserving relative order.'
+          }
+        ]
+      },
+      {
+        id: 'a05-ar-c22-comparison-and-combining',
+        title: 'AR-C22 (5.5–6): In-Place vs Out-of-Place & Combining Techniques',
+        content: `5.5 In-Place vs Out-of-Place Operations
+Comparing reversing an array using an extra array (Out-of-place, O(n) space) versus reversing with two pointers directly on the original array (In-place, O(1) space).
+
+5.6 When Should We Use In-Place Operations?
+Use in-place operations when:
+1. Additional memory usage should be minimized.
+2. The original array is allowed to be modified.
+3. Elements need to be rearranged or removed.
+4. A problem requires O(1) auxiliary space.
+5. Swapping and pointer movement can solve the problem efficiently.
+
+Key takeaway: In-place operations improve memory efficiency by modifying the original array directly instead of creating another array.
+
+6. COMBINING THE TECHNIQUES
+The four concepts in A05 are related. Many array problems can use more than one of these techniques—see the Problem-to-Technique mapping table below.`,
+        comparisonTable: {
+          headers: ['Property', 'In-place', 'Out-of-place'],
+          rows: [
+            ['Original array', 'Modified directly', 'Usually kept unchanged'],
+            ['Additional array', 'Not required', 'Often required'],
+            ['Auxiliary space', 'Usually O(1)', 'Often O(n)'],
+            ['Memory usage', 'Lower', 'Higher'],
+            ['Example', 'Two-pointer reversal', 'Reversal using an extra array']
+          ]
+        },
+        dryRunTable: {
+          headers: ['Problem', 'Useful technique'],
+          rows: [
+            ['Find a pair with a target sum in a sorted array', 'Two pointers'],
+            ['Check whether an array is a palindrome', 'Two pointers'],
+            ['Merge two sorted arrays', 'Two pointers'],
+            ['Find maximum sum of a subarray of size k', 'Sliding window'],
+            ['Find minimum-length qualifying subarray with positive elements', 'Variable sliding window'],
+            ['Count occurrences of elements', 'Frequency counting'],
+            ['Find first non-repeating element', 'Frequency counting']
+          ]
+        },
+        codeBlocks: [
+          {
+            caption: '5.5 Out-of-Place vs In-Place Reversal Snippets',
+            code: `// Out-of-place approach (O(n) extra space):
+int reversed[n];
+for (int i = 0; i < n; i++) {
+    reversed[i] = arr[n - 1 - i];
+}
+
+// In-place approach (O(1) auxiliary space):
+int left = 0;
+int right = n - 1;
+while (left < right) {
+    int temp = arr[left];
+    arr[left] = arr[right];
+    arr[right] = temp;
+    left++;
+    right--;
+}`,
+            explanation: 'Out-of-place allocates reversed[n]; in-place swaps opposite ends directly in arr[].'
+          }
+        ]
+      }
+    ],
+    commonMistakes: [
+      {
+        mistake: 'Using opposite-direction two-pointer pair sum on an unsorted array',
+        problem: 'Moving left++ or right-- only discards impossible pairs safely when the array is sorted; on unsorted inputs, valid pairs get skipped.',
+        correction: 'Ensure the array is sorted first (or use a hash map such as std::unordered_map for unsorted pair-sum lookup).'
+      },
+      {
+        mistake: 'Using the positive-only variable sliding window when negative numbers exist',
+        problem: 'Shrinking the window by subtracting arr[left] can actually increase windowSum if arr[left] is negative, breaking the monotonic invariant.',
+        correction: 'Only use the standard shrinking window for non-negative/positive elements; use prefix sums + hashing when negative values are present.'
+      },
+      {
+        mistake: 'Iterating over unordered_map directly to find the first non-repeating element',
+        problem: 'unordered_map does not preserve insertion or array order, so the first entry with frequency 1 in the map may appear later in the array.',
+        correction: 'Traverse the original array arr[0..n-1] a second time and check freq[arr[i]] == 1.'
+      },
+      {
+        mistake: 'Using a fixed frequency array freq[arr[i]]++ with negative or huge integers',
+        problem: 'Negative indices cause undefined behavior / out-of-bounds memory access, and huge values waste massive memory.',
+        correction: 'Use std::unordered_map<int, int> whenever values can be negative, sparse, or cover a wide integer range.'
+      },
+      {
+        mistake: 'Using VLA int reversed[n] or forgetting k <= 0 || k > n guard in sliding window',
+        problem: 'Accessing out-of-bounds arr[i] during initial window summation when k > n, or non-standard VLA in strict C++.',
+        correction: 'Guard with if (k <= 0 || k > n) before computing the initial window sum, and prefer std::vector<int> or in-place reversal.'
+      }
+    ],
+    dsaConnection: {
+      explanation: 'Two pointers, sliding windows, hashing, and in-place write pointers form the backbone of almost every optimal O(n) array, string, and linked-list algorithm—including Kadane\'s extension, Trapping Rain Water, Next Permutation, and cycle detection.',
+      codeExample: `// Combining Write Pointer + Two Pointers: in-place deduplication / removal pattern
+int pos = 0;
+for (int i = 0; i < n; i++) {
+    if (arr[i] != target) arr[pos++] = arr[i];
+}`,
+      structureUsage: [
+        { structure: 'Sorted Arrays', usage: 'Opposite-direction two pointers for pair sum, deduplication, and merging' },
+        { structure: 'Contiguous Subarrays & Strings', usage: 'Fixed and variable sliding windows for O(n) range optimization' },
+        { structure: 'Hash Maps (std::unordered_map)', usage: 'O(1)-average frequency counting across negative and wide integer keys' },
+        { structure: 'In-Place Partition & Write Pointer', usage: 'Reversal, element removal, and partitioning with O(1) auxiliary memory' }
+      ]
+    },
+    practiceQuestions: [
+      {
+        id: 'a05-q1',
+        type: 'conceptual',
+        question: 'When can the opposite-direction two-pointer technique (left = 0, right = n - 1) be safely used to find a pair with a target sum?',
+        options: [
+          'Only when the array is sorted',
+          'On any unsorted array without changes',
+          'Only when all elements are negative',
+          'Only when n is even'
+        ],
+        correctAnswer: 'Only when the array is sorted',
+        explanation: 'Moving left++ to increase the sum and right-- to decrease it relies on sorted order.'
+      },
+      {
+        id: 'a05-q2',
+        type: 'predict_output',
+        question: 'For arr = {2, 1, 5, 1, 3, 2} and k = 3, what is the maximum sum among all contiguous subarrays of size 3?',
+        options: ['8', '7', '9', '6'],
+        correctAnswer: '9',
+        explanation: 'The window [5, 1, 3] has sum 5 + 1 + 3 = 9, which is the largest among [2,1,5]=8, [1,5,1]=7, [5,1,3]=9, [1,3,2]=6.'
+      },
+      {
+        id: 'a05-q3',
+        type: 'conceptual',
+        question: 'In a fixed-size sliding window, how is NewSum calculated from PreviousSum when sliding one position to the right?',
+        options: [
+          'NewSum = PreviousSum + OutgoingElement - IncomingElement',
+          'NewSum = PreviousSum - OutgoingElement + IncomingElement',
+          'NewSum = PreviousSum * 2',
+          'Recalculate all k elements from index i'
+        ],
+        correctAnswer: 'NewSum = PreviousSum - OutgoingElement + IncomingElement',
+        explanation: 'Subtracting arr[i - k] (leaving) and adding arr[i] (entering) updates the window in O(1) time.'
+      },
+      {
+        id: 'a05-q4',
+        type: 'conceptual',
+        question: 'Why is the standard shrinking variable-size sliding window (for smallest subarray with sum >= target) not generally valid if the array contains negative numbers?',
+        options: [
+          'Negative numbers cannot be stored in int arrays',
+          'Removing an element at left does not always decrease windowSum',
+          'The while loop runs in O(1) instead of O(n)',
+          'unordered_map rejects negative keys'
+        ],
+        correctAnswer: 'Removing an element at left does not always decrease windowSum',
+        explanation: 'Subtracting a negative arr[left] increases the window sum, breaking the monotonic shrink rule.'
+      },
+      {
+        id: 'a05-q5',
+        type: 'predict_output',
+        question: 'For arr = {4, 5, 1, 2, 1, 4}, what is the first non-repeating element?',
+        options: ['4', '5', '1', '2'],
+        correctAnswer: '5',
+        explanation: 'Both 5 and 2 have frequency 1, and scanning from index 0 finds 5 first.'
+      },
+      {
+        id: 'a05-q6',
+        type: 'conceptual',
+        question: 'What is the auxiliary space complexity of std::unordered_map frequency counting for n elements with d distinct keys?',
+        options: ['O(1)', 'O(log n)', 'O(d)', 'O(n²)'],
+        correctAnswer: 'O(d)',
+        explanation: 'The hash map stores one key-value pair per distinct element, taking O(d) auxiliary space.'
+      },
+      {
+        id: 'a05-q7',
+        type: 'coding',
+        question: 'Implement the two-pointer pair-sum check on a sorted array {10, 20, 30, 40, 50} for target = 70.',
+        correctAnswer: `int left = 0, right = n - 1;
+while (left < right) {
+    int sum = arr[left] + arr[right];
+    if (sum == target) { cout << arr[left] << " and " << arr[right]; break; }
+    else if (sum < target) left++;
+    else right--;
+}`,
+        explanation: 'Moves left forward when sum < target and right backward when sum > target in O(n) time and O(1) space.'
+      },
+      {
+        id: 'a05-q8',
+        type: 'coding',
+        question: 'Write the in-place write-pointer loop to remove all occurrences of value = 20 from arr[] and compute newSize.',
+        correctAnswer: `int position = 0;
+for (int i = 0; i < n; i++) {
+    if (arr[i] != value) {
+        arr[position] = arr[i];
+        position++;
+    }
+}
+int newSize = position;`,
+        explanation: 'Overwrites retained elements at arr[position++] without allocating an extra array, returning newSize = position.'
+      }
+    ],
+    quickRevision: {
+      terms: [
+        { term: 'Two Pointers (AR-C19)', remember: 'Track two positions (opposite-direction, same-direction, or fast/slow) to cut O(n²) scans to O(n)' },
+        { term: 'Fixed Sliding Window', remember: 'NewSum = PreviousSum − OutgoingElement + IncomingElement in O(1) per shift, O(n) total' },
+        { term: 'Variable Sliding Window', remember: 'Expand right, shrink left when valid (O(n) time, assumes positive elements for sum >= target)' },
+        { term: 'Frequency Array', remember: 'freq[arr[i]]++ in O(n + M) time; only for small, known non-negative integer ranges' },
+        { term: 'std::unordered_map', remember: 'Hash-based key-value store: O(n) average time, O(d) space, supports negative & wide-range keys' },
+        { term: 'In-Place Operation', remember: 'Modifies the original array directly using O(1) auxiliary space (write pointer / two-pointer swap)' }
+      ],
+      rules: [
+        'Opposite-direction two-pointer pair sum requires a sorted array.',
+        'Variable-size shrinking window for sum >= target assumes all elements are positive.',
+        'First non-repeating element requires a second pass over the original array (unordered_map order is unspecified).',
+        'Even/odd two-pointer partitioning runs in O(n) time and O(1) space, but does not preserve relative order.',
+        'In-place means O(1) auxiliary memory—not necessarily zero temporary variables.'
+      ]
+    },
+    furtherLearning: {
+      nextTopic: 'A06 — Advanced Array Problems',
+      nextTopicId: 'A06',
+      references: [
+        { title: 'GeeksforGeeks — Two Pointers Technique', url: 'https://www.geeksforgeeks.org/two-pointers-technique/' },
+        { title: 'GeeksforGeeks — Window Sliding Technique', url: 'https://www.geeksforgeeks.org/window-sliding-technique/' },
+        { title: 'cppreference — std::unordered_map', url: 'https://en.cppreference.com/w/cpp/container/unordered_map' }
+      ]
+    },
+    pdfDownload: {
+      path: 'https://abmjgjyniyynjiftzlwd.supabase.co/storage/v1/object/public/course-notes/A05 - Array Problem-Solving Techniques.pdf',
+      filename: 'A05 - Array Problem-Solving Techniques.pdf'
     }
   },
 

@@ -22,7 +22,9 @@ import {
   NavigationTab,
   StudentProfile,
   StudentDashboardData,
-  AssessmentRecord
+  AssessmentRecord,
+  OnboardingConfidence,
+  OnboardingLevel
 } from './types';
 import {
   getSavedProfile,
@@ -35,6 +37,8 @@ import {
   createInitialStudentData,
   recordCompletedAssessment,
   recordCodingLabExecution,
+  applyOnboardingAssessment,
+  clearOnboardingLevelData,
   saveStudentDashboardData
 } from './services/learnerEngine';
 
@@ -101,6 +105,7 @@ const AppContent: React.FC = () => {
   const [isLevelModalOpen, setIsLevelModalOpen] = useState<boolean>(false);
   const [dashboardData, setDashboardData] = useState<StudentDashboardData | null>(null);
   const [evaluationTopic, setEvaluationTopic] = useState<string>('F01');
+  const [evaluationEntryMode, setEvaluationEntryMode] = useState<'overview' | 'practice' | 'evaluation'>('overview');
   const [activeNoteId, setActiveNoteId] = useState<string>('F01');
   const [activeProblemId, setActiveProblemId] = useState<string>('ARR-001');
   const [visualizerCode, setVisualizerCode] = useState<string>('');
@@ -160,23 +165,65 @@ const AppContent: React.FC = () => {
   };
 
   const handleSelectTab = (tab: NavigationTab) => {
+    if (tab === 'evaluation') {
+      setEvaluationEntryMode('overview');
+    }
     setCurrentTab(tab);
     setIsSidebarOpen(false); // Whole page window for all pages!
   };
 
-  const handleStartEvaluation = (topicId: string) => {
+  const handleStartEvaluation = (topicId: string, mode: 'practice' | 'evaluation' = 'evaluation') => {
     setEvaluationTopic(topicId);
+    setEvaluationEntryMode(mode);
     setCurrentTab('evaluation');
   };
 
-  const handleStartDiagnostic = (level: 'basic' | 'intermediate' | 'advanced') => {
-    const topicMap: Record<string, string> = {
-      basic: 'DIAG_BASIC',
-      intermediate: 'DIAG_INTERMEDIATE',
-      advanced: 'DIAG_ADVANCED'
-    };
-    setEvaluationTopic(topicMap[level] || 'DIAG_BASIC');
-    setCurrentTab('evaluation');
+  const handleCompleteOnboarding = (input: {
+    level: OnboardingLevel;
+    selectedTopics: string[];
+    confidenceByTopic: Record<string, OnboardingConfidence>;
+  }) => {
+    setDashboardData((prev) => {
+      const base =
+        prev ||
+        (user
+          ? createInitialStudentData(user.id, user.email, user.name)
+          : null);
+      if (!base) return prev;
+      const updated = applyOnboardingAssessment(base, input);
+      if (user) {
+        const updatedProfile: StudentProfile = {
+          ...user,
+          levelBadge: updated.levelBadge,
+          selfAssessedTier: updated.selfAssessedTier,
+          diagnosticCompleted: true,
+          diagnosticScore: updated.diagnosticScore
+        };
+        setUser(updatedProfile);
+        saveProfile(updatedProfile);
+      }
+      return updated;
+    });
+    setCurrentTab('concept-maps');
+  };
+
+  const handleResetOnboarding = () => {
+    setDashboardData((prev) => {
+      if (!prev) return prev;
+      const cleared = clearOnboardingLevelData(prev);
+      if (user) {
+        const resetProfile: StudentProfile = {
+          ...user,
+          levelBadge: cleared.levelBadge,
+          selfAssessedTier: null,
+          diagnosticCompleted: false,
+          diagnosticScore: null
+        };
+        setUser(resetProfile);
+        saveProfile(resetProfile);
+      }
+      return cleared;
+    });
   };
 
   const handleNavigateToNote = (noteId: string) => {
@@ -263,7 +310,8 @@ const AppContent: React.FC = () => {
             <DashboardView
               data={data}
               onNavigateTab={handleSelectTab}
-              onStartDiagnostic={handleStartDiagnostic}
+              onCompleteOnboarding={handleCompleteOnboarding}
+              onResetLevel={handleResetOnboarding}
               isOpenChooseLevel={isLevelModalOpen}
               onCloseChooseLevel={() => setIsLevelModalOpen(false)}
             />
@@ -280,6 +328,7 @@ const AppContent: React.FC = () => {
           {currentTab === 'evaluation' && (
             <EvaluationView
               initialTopicId={evaluationTopic}
+              initialEntryMode={evaluationEntryMode}
               onNavigateToNote={handleNavigateToNote}
               onNavigateTab={handleSelectTab}
               onRecordAssessment={handleRecordAssessment}

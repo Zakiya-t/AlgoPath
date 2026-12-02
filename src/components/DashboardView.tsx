@@ -1,5 +1,12 @@
 import React, { useState, useMemo } from 'react';
-import { StudentDashboardData, NavigationTab, SkillRadarData, ActivityDay } from '../types';
+import {
+  StudentDashboardData,
+  NavigationTab,
+  SkillRadarData,
+  ActivityDay,
+  OnboardingConfidence,
+  OnboardingLevel
+} from '../types';
 import {
   Sparkles,
   Terminal,
@@ -13,17 +20,19 @@ import {
   Coins,
   Target,
   BarChart3,
-  AlertTriangle,
-  CheckCircle2,
-  Info,
-  X,
-  ShieldCheck
+  AlertTriangle
 } from 'lucide-react';
+import { OnboardingLevelModal } from './OnboardingLevelModal';
 
 interface DashboardViewProps {
   data: StudentDashboardData;
   onNavigateTab: (tab: NavigationTab) => void;
-  onStartDiagnostic?: (level: 'basic' | 'intermediate' | 'advanced') => void;
+  onCompleteOnboarding?: (input: {
+    level: OnboardingLevel;
+    selectedTopics: string[];
+    confidenceByTopic: Record<string, OnboardingConfidence>;
+  }) => void;
+  onResetLevel?: () => void;
   isOpenChooseLevel?: boolean;
   onCloseChooseLevel?: () => void;
 }
@@ -1041,11 +1050,11 @@ const LearningProgressChart: React.FC<{
 export const DashboardView: React.FC<DashboardViewProps> = ({
   data,
   onNavigateTab,
-  onStartDiagnostic,
+  onCompleteOnboarding,
+  onResetLevel,
   isOpenChooseLevel,
   onCloseChooseLevel
 }) => {
-  const [selectedLevel, setSelectedLevel] = useState<'basic' | 'intermediate' | 'advanced'>('basic');
   const [internalChooseLevelModal, setInternalChooseLevelModal] = useState<boolean>(false);
   const showChooseLevelModal = isOpenChooseLevel !== undefined ? (isOpenChooseLevel || internalChooseLevelModal) : internalChooseLevelModal;
   const setShowChooseLevelModal = (val: boolean) => {
@@ -1054,7 +1063,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       onCloseChooseLevel();
     }
   };
-  const [showAboutLevelsModal, setShowAboutLevelsModal] = useState<boolean>(false);
   const getEloTier = (elo?: number) => {
     const safeElo = typeof elo === 'number' ? elo : 800;
     if (safeElo >= 1500) return { title: 'Grandmaster', color: 'text-purple-700 bg-purple-50 border-purple-300' };
@@ -1129,10 +1137,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             onClick={() => setShowChooseLevelModal(true)}
             className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-600 hover:to-teal-700 text-white font-mono font-bold text-xs flex items-center gap-2 shadow-md shadow-emerald-500/25 transition-all cursor-pointer hover:scale-[1.02] active:scale-[0.98] border border-emerald-400/40"
-            title="Click to choose your starting level and take the diagnostic assessment"
+            title="Click to select your level, studied topics, and confidence"
           >
             <Sparkles className="w-4 h-4 text-emerald-100" />
-            <span>{safeData.diagnosticCompleted ? safeData.levelBadge : '✨ Choose Starting Level'}</span>
+            <span>{safeData.onboardingProfile ? safeData.levelBadge : '✨ Choose Your Level'}</span>
           </button>
         </div>
       </div>
@@ -1553,335 +1561,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* =====================================================================
-          LEVEL SELECTION & POTENTIAL CHECK MODAL (EXACT MATCH TO UPLOADED SCREENSHOT)
-          Appears only when user taps 'Choose Starting Level'
+          3-STEP SMART ONBOARDING MODAL (LEVEL -> TOPICS -> CONFIDENCE)
           ===================================================================== */}
-      {showChooseLevelModal && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 overflow-y-auto animate-in fade-in duration-200"
-          onClick={() => setShowChooseLevelModal(false)}
-        >
-          <div
-            className="bg-gradient-to-br from-emerald-950 via-slate-900 to-slate-950 p-6 sm:p-8 rounded-3xl border-2 border-emerald-500/40 shadow-2xl text-white space-y-6 max-w-5xl w-full relative my-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Top Close Button */}
-            <button
-              onClick={() => setShowChooseLevelModal(false)}
-              className="absolute top-6 right-6 p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-all cursor-pointer z-10"
-              title="Close"
-              aria-label="Close dialog"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            {/* Top Badges & Heading (Matches Screenshot Exactly) */}
-            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 pr-12">
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-xs font-mono font-bold tracking-wider uppercase">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  STEP 1: CHOOSE YOUR STARTING LEVEL
-                </div>
-                <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight">
-                  Where would you like to begin in TraceON?
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-                  Select where you think your skills stand. TraceON will run an initial potential assessment to evaluate your real baseline, activate your first earned streak, and curate your personalized path.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 text-xs font-mono bg-white/10 px-3.5 py-2 rounded-xl border border-white/15 text-slate-300 flex-shrink-0">
-                <Flame className="w-4 h-4 text-amber-400 fill-amber-400" />
-                <span>Unlocks Real 1-Day Streak</span>
-              </div>
-            </div>
-
-            {/* 3 Tier Cards (Matches Screenshot Exactly) */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {/* Level 1: Basic */}
-              <div
-                onClick={() => setSelectedLevel('basic')}
-                className={`p-5 rounded-2xl border-2 transition-all cursor-pointer relative space-y-3 ${selectedLevel === 'basic'
-                  ? 'bg-emerald-500/15 border-emerald-400 shadow-lg shadow-emerald-500/10 ring-2 ring-emerald-400/30'
-                  : 'bg-white/5 border-white/10 hover:border-white/25 hover:bg-white/10'
-                  }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono font-extrabold uppercase px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
-                    TIER 1: BASIC
-                  </span>
-                  <span className="text-[11px] font-mono text-emerald-300 font-bold">32 Items</span>
-                </div>
-                <div>
-                  <h3 className="text-base font-black text-white">Linear Foundations</h3>
-                  <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                    Variables, types, 64-bit boundaries, loops, and 1D array traversal aggregations.
-                  </p>
-                </div>
-                <div className="pt-2 flex items-center justify-between border-t border-white/10 text-xs font-mono text-emerald-300 font-bold">
-                  <span>30 MCQs + 2 Coding Tasks</span>
-                  {selectedLevel === 'basic' && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
-                </div>
-              </div>
-
-              {/* Level 2: Intermediate */}
-              <div
-                onClick={() => setSelectedLevel('intermediate')}
-                className={`p-5 rounded-2xl border-2 transition-all cursor-pointer relative space-y-3 ${selectedLevel === 'intermediate'
-                  ? 'bg-amber-500/15 border-amber-400 shadow-lg shadow-amber-500/10 ring-2 ring-amber-400/30'
-                  : 'bg-white/5 border-white/10 hover:border-white/25 hover:bg-white/10'
-                  }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono font-extrabold uppercase px-2.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/30">
-                    TIER 2: INTERMEDIATE
-                  </span>
-                  <span className="text-[11px] font-mono text-amber-300 font-bold">32 Items</span>
-                </div>
-                <div>
-                  <h3 className="text-base font-black text-white">Core Linear Structures</h3>
-                  <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                    Pointer mechanics, reference passing, linked lists, LIFO stacks, FIFO queues, and Big-O.
-                  </p>
-                </div>
-                <div className="pt-2 flex items-center justify-between border-t border-white/10 text-xs font-mono text-amber-300 font-bold">
-                  <span>Memory &amp; Data Structures</span>
-                  {selectedLevel === 'intermediate' && <CheckCircle2 className="w-4 h-4 text-amber-400" />}
-                </div>
-              </div>
-
-              {/* Level 3: Advanced */}
-              <div
-                onClick={() => setSelectedLevel('advanced')}
-                className={`p-5 rounded-2xl border-2 transition-all cursor-pointer relative space-y-3 ${selectedLevel === 'advanced'
-                  ? 'bg-purple-500/15 border-purple-400 shadow-lg shadow-purple-500/10 ring-2 ring-purple-400/30'
-                  : 'bg-white/5 border-white/10 hover:border-white/25 hover:bg-white/10'
-                  }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono font-extrabold uppercase px-2.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-400/30">
-                    TIER 3: ADVANCED
-                  </span>
-                  <span className="text-[11px] font-mono text-purple-300 font-bold">32 Items</span>
-                </div>
-                <div>
-                  <h3 className="text-base font-black text-white">Algorithmic Mastery</h3>
-                  <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                    Sliding window, two pointers, recursion trees, and optimal asymptotic time/space bounds.
-                  </p>
-                </div>
-                <div className="pt-2 flex items-center justify-between border-t border-white/10 text-xs font-mono text-purple-300 font-bold">
-                  <span>Multi-Pass Patterns</span>
-                  {selectedLevel === 'advanced' && <CheckCircle2 className="w-4 h-4 text-purple-400" />}
-                </div>
-              </div>
-            </div>
-
-            {/* Bottom Footer Bar (Matches Screenshot Exactly) */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2 border-t border-white/10">
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="text-xs font-mono text-slate-400">
-                  Selected Starting Level: <span className="text-emerald-300 font-bold uppercase">{selectedLevel}</span> &bull; 60 min timed potential check
-                </div>
-                <button
-                  onClick={() => setShowAboutLevelsModal(true)}
-                  className="text-xs font-mono text-emerald-400 hover:text-emerald-300 underline flex items-center gap-1 cursor-pointer transition-all"
-                >
-                  <Info className="w-3.5 h-3.5" />
-                  <span>About the levels</span>
-                </button>
-              </div>
-              <button
-                onClick={() => {
-                  setShowChooseLevelModal(false);
-                  if (onStartDiagnostic) {
-                    onStartDiagnostic(selectedLevel);
-                  } else {
-                    onNavigateTab('evaluation');
-                  }
-                }}
-                className="w-full sm:w-auto px-6 py-3.5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-xs font-mono uppercase tracking-wider rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer hover:shadow-emerald-400/30"
-              >
-                <span>START {selectedLevel.toUpperCase()} POTENTIAL ASSESSMENT (60 MINS, 32 QS)</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* =====================================================================
-          ABOUT LEVELS MODAL (DETAILED SYLLABUS BREAKDOWN)
-          ===================================================================== */}
-      {showAboutLevelsModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 overflow-y-auto animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-3xl rounded-3xl border-2 border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-            {/* Modal Header */}
-            <div className="p-6 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-400 flex items-center justify-center">
-                  <Sparkles className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-black tracking-tight">About TraceON Starting Levels</h3>
-                  <p className="text-xs text-slate-400">Choose where you think you stand to begin your 60-minute potential check</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowAboutLevelsModal(false)}
-                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-all cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-6 sm:p-8 space-y-6 overflow-y-auto">
-              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-950 space-y-1">
-                <span className="font-extrabold uppercase font-mono tracking-wider flex items-center gap-1.5 text-emerald-800">
-                  <ShieldCheck className="w-4 h-4" />
-                  Why we test your potential first
-                </span>
-                <p className="leading-relaxed">
-                  As an authentic self-learning platform, your metrics and streak start at zero until verified. Selecting your level and taking the initial 60-minute assessment establishes your genuine baseline, prevents the illusion of competence, and curates your exact learning path.
-                </p>
-              </div>
-
-              <div className="space-y-4">
-                {/* Level 1: Basic */}
-                <div
-                  onClick={() => setSelectedLevel('basic')}
-                  className={`p-5 rounded-2xl border-2 transition-all cursor-pointer space-y-3 ${selectedLevel === 'basic' ? 'bg-emerald-50/80 border-emerald-500 shadow-md' : 'bg-slate-50 border-slate-200 hover:border-slate-300'
-                    }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                        🟢 Level 1: Basic (Linear Foundations)
-                      </span>
-                      <span className="text-[11px] font-mono text-emerald-700 font-extrabold bg-emerald-100/60 px-2 py-0.5 rounded">
-                        Available Now
-                      </span>
-                    </div>
-                    <span className="text-xs font-mono font-bold text-slate-500">60 Min &bull; 32 Items</span>
-                  </div>
-
-                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed font-medium">
-                    <strong>Who it is for:</strong> Beginners, learners new to C++, or students preparing for college Lab 1 to Lab 3 who want to establish a verified baseline.
-                  </p>
-
-                  <div className="text-xs text-slate-600 bg-white p-3 rounded-xl border border-slate-200/80 space-y-1 font-mono">
-                    <div className="font-bold text-slate-900">What is checked in the 60-min potential test:</div>
-                    <ul className="list-disc list-inside space-y-0.5 text-slate-600">
-                      <li>C++17 types, integer division truncation, and 64-bit overflow (<code>int</code> vs <code>long long</code>)</li>
-                      <li>Loop step conditions, <code>break</code>/<code>continue</code> semantics, and boundary off-by-one errors</li>
-                      <li>1D array zero-indexing, memory layout, and contiguous cache line locality</li>
-                      <li>Pass-by-value vs pass-by-reference (<code>&amp;</code>) and basic pointer dereferencing (<code>*ptr</code>)</li>
-                      <li><strong>2 Practical Coding Tasks:</strong> Array analysis &amp; array transformation with hidden boundary test cases</li>
-                    </ul>
-                  </div>
-                </div>
-
-                {/* Level 2: Intermediate */}
-                <div
-                  onClick={() => setSelectedLevel('intermediate')}
-                  className={`p-5 rounded-2xl border-2 transition-all cursor-pointer space-y-3 ${selectedLevel === 'intermediate' ? 'bg-amber-50/80 border-amber-500 shadow-md' : 'bg-slate-50 border-slate-200 hover:border-slate-300'
-                    }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                        🟡 Level 2: Intermediate (Core Structures)
-                      </span>
-                      <span className="text-[11px] font-mono text-amber-700 font-extrabold bg-amber-100/60 px-2 py-0.5 rounded">
-                        Available Now
-                      </span>
-                    </div>
-                    <span className="text-xs font-mono font-bold text-slate-500">60 Min &bull; 32 Items</span>
-                  </div>
-
-                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed font-medium">
-                    <strong>Who it is for:</strong> Learners who are already confident with loops and arrays, ready to test dynamic heap memory and pointer-linked structures.
-                  </p>
-
-                  <div className="text-xs text-slate-600 bg-white p-3 rounded-xl border border-slate-200/80 space-y-1 font-mono">
-                    <div className="font-bold text-slate-900">What is checked:</div>
-                    <ul className="list-disc list-inside space-y-0.5 text-slate-600">
-                      <li>Heap memory management (<code>new</code>/<code>delete</code>) and memory leak prevention</li>
-                      <li>Singly &amp; doubly linked lists traversal, insertion, and reversal</li>
-                      <li>LIFO stack architectures, expression parsing, and parenthesis matching</li>
-                      <li>FIFO circular queues, sliding buffers, and asymptotic Big-O runtime analysis</li>
-                    </ul>
-                  </div>
-                </div>
-
-                {/* Level 3: Advanced */}
-                <div
-                  onClick={() => setSelectedLevel('advanced')}
-                  className={`p-5 rounded-2xl border-2 transition-all cursor-pointer space-y-3 ${selectedLevel === 'advanced' ? 'bg-purple-50/80 border-purple-500 shadow-md' : 'bg-slate-50 border-slate-200 hover:border-slate-300'
-                    }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-purple-100 text-purple-800 border border-purple-300">
-                        🔴 Level 3: Advanced (Algorithmic Mastery)
-                      </span>
-                      <span className="text-[11px] font-mono text-purple-700 font-extrabold bg-purple-100/60 px-2 py-0.5 rounded">
-                        Available Now
-                      </span>
-                    </div>
-                    <span className="text-xs font-mono font-bold text-slate-500">60 Min &bull; 32 Items</span>
-                  </div>
-
-                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed font-medium">
-                    <strong>Who it is for:</strong> Experienced coders looking to tackle technical interview challenges, two-pointer invariants, and recursive tree models.
-                  </p>
-
-                  <div className="text-xs text-slate-600 bg-white p-3 rounded-xl border border-slate-200/80 space-y-1 font-mono">
-                    <div className="font-bold text-slate-900">What is checked:</div>
-                    <ul className="list-disc list-inside space-y-0.5 text-slate-600">
-                      <li>Two-pointer convergence, sliding window bounds, and prefix sum optimizations</li>
-                      <li>Recursive call stacks, recursion tree invariants, and recurrence relations</li>
-                      <li>Asymptotic time/space proofs and cache-conscious algorithmic trade-offs</li>
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="p-6 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div className="text-xs font-mono text-slate-600 font-semibold">
-                Selected: <span className="font-bold uppercase text-slate-900">{selectedLevel}</span> &bull; 60 Minutes
-              </div>
-
-              <div className="flex items-center gap-3 w-full sm:w-auto">
-                <button
-                  onClick={() => setShowAboutLevelsModal(false)}
-                  className="px-5 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-all cursor-pointer"
-                >
-                  Close
-                </button>
-                <button
-                  onClick={() => {
-                    setShowAboutLevelsModal(false);
-                    setShowChooseLevelModal(false);
-                    if (onStartDiagnostic) {
-                      onStartDiagnostic(selectedLevel);
-                    } else {
-                      onNavigateTab('evaluation');
-                    }
-                  }}
-                  className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs font-mono uppercase tracking-wider shadow-md hover:shadow-emerald-500/25 transition-all flex items-center gap-2 cursor-pointer"
-                >
-                  <span>Start {selectedLevel.toUpperCase()} Potential Assessment (60 Mins)</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <OnboardingLevelModal
+        isOpen={showChooseLevelModal}
+        existingProfile={safeData.onboardingProfile}
+        hasExistingCalibration={Boolean(safeData.onboardingProfile || safeData.diagnosticCompleted)}
+        onClose={() => setShowChooseLevelModal(false)}
+        onComplete={(input) => {
+          if (onCompleteOnboarding) {
+            onCompleteOnboarding(input);
+          } else {
+            onNavigateTab('concept-maps');
+          }
+        }}
+        onResetLevel={onResetLevel}
+      />
 
     </div>
   );

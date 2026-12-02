@@ -1367,8 +1367,8 @@ export const F05_TO_F07_NOTES: LearningNote[] = [
       ]
     },
     furtherLearning: {
-      nextTopic: 'D01-A01: Arrays & Contiguous Memory (DSA Core)',
-      nextTopicId: 'D01-A01',
+      nextTopic: 'A01 — Introduction to Arrays and Basic Operations',
+      nextTopicId: 'A01',
       references: [
         {
           title: 'GeeksforGeeks — Structures in C++',
