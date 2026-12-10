@@ -238,6 +238,7 @@ export interface OnboardingProfile {
   selectedTopics: string[];
   confidenceByTopic: Record<string, OnboardingConfidence>;
   topicScores: Record<string, number>;
+  conceptRatings?: Record<string, OnboardingConfidence | 'unverified'>;
   recommendedStartNodeId: string;
   recommendedStartNoteId: string;
   recommendedPathSummary: string;
@@ -259,11 +260,13 @@ export interface StudentDashboardData {
   onboardingProfile?: OnboardingProfile | null;
 
   // Gamified Metrics
-  dsaEloRating: number;         // Starts at 800
-  level: number;                // Starts at 1
-  xp: number;                   // Starts at 0
+  dsaEloRating: number;         // Internal legacy field (not shown in UI)
+  level: number;                // XP Rank starting at 1
+  xp: number;                   // Current level XP starting at 0
+  totalXp?: number;             // Cumulative lifetime XP earned
   xpToNextLevel: number;        // e.g. 100
-  coins: number;                // AlgoTokens earned
+  coins: number;                // AlgoTokens milestone credits
+  rewardedActionKeys?: string[]; // Prevents duplicate XP/Token farming on same item
 
   // SEPARATE DIMENSIONS (Core Architecture Rule: Do not mix Theory and Coding)
   overallMasteryScore: number;     // 0 - 100 (Weighted composite)

@@ -191,6 +191,7 @@ interface TopicPracticeTestProps {
   onViewModeChange?: (mode: 'catalog' | 'test') => void;
   onNavigateToNote: (noteId: string) => void;
   onProceedToEvaluation: () => void;
+  onPracticeAttempt?: (topicId: string, questionId: string, isCorrect: boolean) => void;
 }
 
 export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
@@ -199,7 +200,8 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
   onTopicChange,
   onViewModeChange,
   onNavigateToNote,
-  onProceedToEvaluation
+  onProceedToEvaluation,
+  onPracticeAttempt
 }) => {
   const initialNote = useMemo(
     () => getNoteById(initialTopicId) || LEARNING_NOTES[0],
@@ -340,18 +342,21 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
       submitted: { ...prev.submitted, [q.id]: true },
       ratings: { ...prev.ratings, [q.id]: verdict }
     }));
+    onPracticeAttempt?.(activeNote.id, q.id, verdict === 'got_it');
   };
 
   const handleSelectMcqOption = (q: PracticeQuestion, option: string) => {
+    const isCorrect = option === q.correctAnswer;
     updateProgress((prev) => ({
       ...prev,
       answers: { ...prev.answers, [q.id]: option },
       submitted: { ...prev.submitted, [q.id]: true },
       ratings: {
         ...prev.ratings,
-        [q.id]: option === q.correctAnswer ? 'got_it' : 'review'
+        [q.id]: isCorrect ? 'got_it' : 'review'
       }
     }));
+    onPracticeAttempt?.(activeNote.id, q.id, isCorrect);
   };
 
   const handleRetryQuestion = (questionId: string) => {

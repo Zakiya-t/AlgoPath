@@ -136,23 +136,22 @@ export const calculateRealStreak = (
 const generateInitialActivityHistory = (): ActivityHistoryItem[] => {
   const history: ActivityHistoryItem[] = [];
   const today = new Date();
-  
-  // 20 weeks = 140 days
+
+  // 20 weeks = 140 days, starting clean at 0 until the student completes real study actions
   for (let i = 139; i >= 0; i--) {
     const d = new Date(today);
     d.setDate(d.getDate() - i);
     const dateStr = d.toISOString().split('T')[0];
-    // Today has 1 initial active session (login); past days 0
     history.push({
       date: dateStr,
-      count: i === 0 ? 1 : 0,
-      hours: i === 0 ? 0.1 : 0
+      count: 0,
+      hours: 0
     });
   }
   return history;
 };
 
-// Generates real 7-day week breakdown based on actual login and practice
+// Generates real 7-day week breakdown (only fills when real study actions occur)
 const generateWeeklyDays = (): ActivityDay[] => {
   const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const today = new Date();
@@ -163,14 +162,13 @@ const generateWeeklyDays = (): ActivityDay[] => {
     d.setDate(d.getDate() - i);
     const dayName = daysOfWeek[d.getDay()];
     const dateStr = `${d.getMonth() + 1}/${d.getDate()}`;
-    const isToday = i === 0;
 
     week.push({
       dayName,
       date: dateStr,
-      hoursSpent: isToday ? 0.2 : 0,
-      submissionsCount: isToday ? 1 : 0,
-      hasActivity: isToday
+      hoursSpent: 0,
+      submissionsCount: 0,
+      hasActivity: false
     });
   }
   return week;
@@ -194,11 +192,13 @@ export const createInitialStudentData = (studentId: string, email: string, name:
     diagnosticScore: null,
 
     // Gamified Metrics
-    dsaEloRating: 800, // Starts at 800 per specification
+    dsaEloRating: 800,
     level: 1,
     xp: 0,
+    totalXp: 0,
     xpToNextLevel: 100,
-    coins: 20, // Welcome gift coins
+    coins: 20, // Welcome starter AlgoTokens
+    rewardedActionKeys: [],
 
     overallMasteryScore: overall,
     theoryMasteryScore: theoryScore,
@@ -283,34 +283,172 @@ export const saveStudentDashboardData = async (data: StudentDashboardData): Prom
   }
 };
 
-// Handles recording of a completed assessment and updates Elo, XP, Radar, and Stats
+// Shared helper: updates Streak, Active Days, XP/Rank, AlgoTokens, and Today's Activity Charts cleanly
+const applyDailyStudyProgress = (
+  prev: StudentDashboardData,
+  opts: {
+    xpDelta: number;
+    coinDelta?: number;
+    hoursDelta?: number;
+    actionKey?: string;
+  }
+): {
+  streakDays: number;
+  bestStreak: number;
+  activeDays: number;
+  lastActiveDate: string;
+  level: number;
+  xp: number;
+  totalXp: number;
+  xpToNextLevel: number;
+  coins: number;
+  rewardedActionKeys: string[];
+  weeklyActivity: ActivityDay[];
+  activityHistory: ActivityHistoryItem[];
+  alreadyRewarded: boolean;
+} => {
+  const existingKeys = prev.rewardedActionKeys || [];
+  const alreadyRewarded = Boolean(opts.actionKey && existingKeys.includes(opts.actionKey));
+  const nextKeys =
+    opts.actionKey && !alreadyRewarded ? [...existingKeys, opts.actionKey] : existingKeys;
+
+  const gainedXp = alreadyRewarded ? 0 : Math.max(0, opts.xpDelta);
+  let newXp = (prev.xp || 0) + gainedXp;
+  const newTotalXp = (prev.totalXp ?? prev.xp ?? 0) + gainedXp;
+  let newLevel = prev.level || 1;
+  let newXpToNext = prev.xpToNextLevel || 100;
+  let newCoins = (prev.coins ?? 20) + (alreadyRewarded ? 0 : opts.coinDelta || 0);
+
+  while (newXp >= newXpToNext) {
+    newLevel += 1;
+    newXp -= newXpToNext;
+    newXpToNext = newLevel * 100;
+    newCoins += 25; // Rank-up milestone token reward
+  }
+
+  const todayStr = new Date().toISOString().split('T')[0];
+  const streakInfo = calculateRealStreak(prev.streakDays, prev.bestStreak, prev.lastActiveDate);
+  const isNewDay = prev.lastActiveDate !== todayStr;
+  const newActiveDays = isNewDay
+    ? (prev.activeDays || 0) + 1
+    : Math.max(1, prev.activeDays || 0);
+
+  const hoursGain = opts.hoursDelta ?? 0.2;
+  const updatedActivityHistory = [...(prev.activityHistory || [])];
+  const todayIdx = updatedActivityHistory.findIndex((h) => h.date === todayStr);
+  if (todayIdx !== -1) {
+    updatedActivityHistory[todayIdx] = {
+      ...updatedActivityHistory[todayIdx],
+      count: (updatedActivityHistory[todayIdx].count || 0) + 1,
+      hours: +((updatedActivityHistory[todayIdx].hours || 0) + hoursGain).toFixed(1)
+    };
+  } else {
+    updatedActivityHistory.push({ date: todayStr, count: 1, hours: +hoursGain.toFixed(1) });
+  }
+
+  const updatedWeekly = (prev.weeklyActivity || []).map((day, idx, arr) =>
+    idx === arr.length - 1
+      ? {
+        ...day,
+        hoursSpent: +((day.hoursSpent || 0) + hoursGain).toFixed(1),
+        submissionsCount: (day.submissionsCount || 0) + 1,
+        hasActivity: true
+      }
+      : day
+  );
+
+  return {
+    streakDays: streakInfo.streakDays,
+    bestStreak: streakInfo.bestStreak,
+    activeDays: newActiveDays,
+    lastActiveDate: streakInfo.lastActiveDate,
+    level: newLevel,
+    xp: newXp,
+    totalXp: newTotalXp,
+    xpToNextLevel: newXpToNext,
+    coins: newCoins,
+    rewardedActionKeys: nextKeys,
+    weeklyActivity: updatedWeekly,
+    activityHistory: updatedActivityHistory,
+    alreadyRewarded
+  };
+};
+
+// Records completing a Learning Note (+20 XP, +5 AlgoTokens once per note, updates daily streak)
+export const recordNoteCompletion = (
+  prev: StudentDashboardData,
+  noteId: string
+): StudentDashboardData => {
+  const progress = applyDailyStudyProgress(prev, {
+    xpDelta: 20,
+    coinDelta: 5,
+    hoursDelta: 0.25,
+    actionKey: `note:${noteId}`
+  });
+
+  const updated: StudentDashboardData = {
+    ...prev,
+    streakDays: progress.streakDays,
+    bestStreak: progress.bestStreak,
+    activeDays: progress.activeDays,
+    lastActiveDate: progress.lastActiveDate,
+    level: progress.level,
+    xp: progress.xp,
+    totalXp: progress.totalXp,
+    xpToNextLevel: progress.xpToNextLevel,
+    coins: progress.coins,
+    rewardedActionKeys: progress.rewardedActionKeys,
+    weeklyActivity: progress.weeklyActivity,
+    activityHistory: progress.activityHistory
+  };
+  saveStudentDashboardData(updated);
+  return updated;
+};
+
+// Records submitting a Practice Drill question (+10 XP, +5 Tokens on correct answer, once per question)
+export const recordPracticeAttempt = (
+  prev: StudentDashboardData,
+  topicId: string,
+  questionId: string,
+  isCorrect: boolean
+): StudentDashboardData => {
+  const progress = applyDailyStudyProgress(prev, {
+    xpDelta: isCorrect ? 15 : 8,
+    coinDelta: isCorrect ? 5 : 0,
+    hoursDelta: 0.15,
+    actionKey: isCorrect ? `practice_ok:${topicId}:${questionId}` : `practice_try:${topicId}:${questionId}`
+  });
+
+  const updated: StudentDashboardData = {
+    ...prev,
+    streakDays: progress.streakDays,
+    bestStreak: progress.bestStreak,
+    activeDays: progress.activeDays,
+    lastActiveDate: progress.lastActiveDate,
+    level: progress.level,
+    xp: progress.xp,
+    totalXp: progress.totalXp,
+    xpToNextLevel: progress.xpToNextLevel,
+    coins: progress.coins,
+    rewardedActionKeys: progress.rewardedActionKeys,
+    weeklyActivity: progress.weeklyActivity,
+    activityHistory: progress.activityHistory
+  };
+  saveStudentDashboardData(updated);
+  return updated;
+};
+
+// Handles recording of a completed assessment and updates XP, Tokens, Streak, Radar, and Stats
 export const recordCompletedAssessment = (
   prev: StudentDashboardData,
   record: AssessmentRecord
 ): StudentDashboardData => {
   const scorePct = record.scorePercentage ?? Math.round((record.score / (record.totalQuestions || 10)) * 100);
-
-  // 1. Elo Rating calculation (starts at 800)
-  // Increases when passed on first try (>=80%: +35, 60-79%: +15, <50%: -10, min 800)
-  let eloDelta = 0;
-  if (scorePct >= 80) eloDelta = 35;
-  else if (scorePct >= 60) eloDelta = 15;
-  else if (scorePct < 50) eloDelta = -10;
-
-  const newElo = Math.max(800, prev.dsaEloRating + eloDelta);
-
-  // 2. XP & Leveling (+50 XP per test, level up every 100 XP)
-  let newXp = prev.xp + 50;
-  let newLevel = prev.level;
-  let newXpToNext = prev.xpToNextLevel;
-  let newCoins = prev.coins + (scorePct >= 70 ? 15 : 5);
-
-  if (newXp >= newXpToNext) {
-    newLevel += 1;
-    newXp = newXp - newXpToNext;
-    newXpToNext = newLevel * 100;
-    newCoins += 25; // Level up bonus
-  }
+  const progress = applyDailyStudyProgress(prev, {
+    xpDelta: scorePct >= 80 ? 50 : 20,
+    coinDelta: scorePct >= 80 ? 15 : 5,
+    hoursDelta: 0.25
+  });
 
   // 3. Update Skill Radar by Category
   const topicLower = (record.topicId || record.topic || '').toLowerCase();
@@ -354,21 +492,7 @@ export const recordCompletedAssessment = (
 
   const { theoryScore, codingScore, overall } = calculateAggregateMastery(updatedModules);
 
-  // 5. Update Activity History for Today
-  const todayStr = new Date().toISOString().split('T')[0];
-  const updatedActivityHistory = [...prev.activityHistory];
-  const todayIdx = updatedActivityHistory.findIndex((h) => h.date === todayStr);
-  if (todayIdx !== -1) {
-    updatedActivityHistory[todayIdx] = {
-      ...updatedActivityHistory[todayIdx],
-      count: updatedActivityHistory[todayIdx].count + 1,
-      hours: (updatedActivityHistory[todayIdx].hours || 0) + 0.25
-    };
-  } else {
-    updatedActivityHistory.push({ date: todayStr, count: 1, hours: 0.25 });
-  }
-
-  // 6. Update Strong vs Weak Concepts
+  // 5. Update Strong vs Weak Concepts
   let updatedStrong = [...prev.strongConcepts];
   let updatedWeak = [...prev.weakConcepts];
 
@@ -398,38 +522,29 @@ export const recordCompletedAssessment = (
     });
   }
 
-  // 7. Update Coding Stats & Code Quality
-  const prevSolved = prev.codingStats.totalSolved;
-  const isPass = scorePct >= 70;
-  const newSolved = isPass ? prevSolved + 1 : prevSolved;
+  // 7. Update Evaluation quality stats (keep Coding Lab problem solved count separate)
+  const isPass = scorePct >= 80;
   const totalSubmissions = prev.recentAssessments.length + 1;
-  const passedSubmissions = prev.recentAssessments.filter(a => (a.scorePercentage || 0) >= 70).length + (isPass ? 1 : 0);
+  const passedSubmissions = prev.recentAssessments.filter(a => (a.scorePercentage || 0) >= 80).length + (isPass ? 1 : 0);
   const newAcceptance = Math.round((passedSubmissions / totalSubmissions) * 100);
 
-  // Code quality score based on accuracy and optimal complexity
-  const newQuality = Math.round(
-    Math.min(100, Math.max(60, scorePct * 0.95 + (eloDelta > 0 ? 5 : 0)))
-  );
-
-  // 8. Real Streak Calculation (No fake counts; real consecutive active days)
-  const streakInfo = calculateRealStreak(
-    prev.streakDays,
-    prev.bestStreak,
-    prev.lastActiveDate
-  );
+  // Code quality score based on accuracy
+  const newQuality = Math.round(Math.min(100, Math.max(60, scorePct)));
 
   const updatedData: StudentDashboardData = {
     ...prev,
-    streakDays: streakInfo.streakDays,
-    bestStreak: streakInfo.bestStreak,
-    lastActiveDate: streakInfo.lastActiveDate,
+    streakDays: progress.streakDays,
+    bestStreak: progress.bestStreak,
+    activeDays: progress.activeDays,
+    lastActiveDate: progress.lastActiveDate,
     diagnosticCompleted: prev.diagnosticCompleted,
     levelBadge: prev.levelBadge,
-    dsaEloRating: newElo,
-    level: newLevel,
-    xp: newXp,
-    xpToNextLevel: newXpToNext,
-    coins: newCoins,
+    level: progress.level,
+    xp: progress.xp,
+    totalXp: progress.totalXp,
+    xpToNextLevel: progress.xpToNextLevel,
+    coins: progress.coins,
+    rewardedActionKeys: progress.rewardedActionKeys,
     overallMasteryScore: overall,
     theoryMasteryScore: theoryScore,
     codingProficiencyScore: codingScore,
@@ -438,15 +553,12 @@ export const recordCompletedAssessment = (
     recentAssessments: [record, ...prev.recentAssessments],
     strongConcepts: updatedStrong.slice(0, 8),
     weakConcepts: updatedWeak.slice(0, 8),
-    activityHistory: updatedActivityHistory,
+    weeklyActivity: progress.weeklyActivity,
+    activityHistory: progress.activityHistory,
     codingStats: {
       ...prev.codingStats,
-      totalSolved: newSolved,
-      easyCount: prev.codingStats.easyCount + (topicLower.includes('f0') ? 1 : 0),
-      mediumCount: prev.codingStats.mediumCount + (topicLower.includes('arr') || topicLower.includes('ll') ? 1 : 0),
-      hardCount: prev.codingStats.hardCount + (topicLower.includes('stk') || topicLower.includes('q') ? 1 : 0),
       acceptanceRate: newAcceptance,
-      compilationPassRate: Math.round(Math.min(100, (newAcceptance * 1.1))),
+      compilationPassRate: Math.round(Math.min(100, newAcceptance * 1.1)),
       codeQualityScore: newQuality,
       optimalComplexityRate: Math.round(newQuality * 0.9)
     }
@@ -469,30 +581,21 @@ export const recordCodingLabExecution = (
     isOptimal: boolean;
   }
 ): StudentDashboardData => {
-  const newSolved = prev.codingStats.totalSolved + 1;
+  const progress = applyDailyStudyProgress(prev, {
+    xpDelta: 45,
+    coinDelta: 15,
+    hoursDelta: 0.4,
+    actionKey: `coding:${details.programId}`
+  });
+  const isFirstSolve = !progress.alreadyRewarded;
+
+  const newSolved = isFirstSolve ? prev.codingStats.totalSolved + 1 : prev.codingStats.totalSolved;
   const isBeginner = details.difficulty === 'Beginner';
   const isIntermediate = details.difficulty === 'Intermediate';
 
-  const newEasy = prev.codingStats.easyCount + (isBeginner ? 1 : 0);
-  const newMedium = prev.codingStats.mediumCount + (isIntermediate ? 1 : 0);
-  const newHard = prev.codingStats.hardCount + (!isBeginner && !isIntermediate ? 1 : 0);
-
-  // Elo rating (+30 on optimal benchmark)
-  const eloDelta = details.isOptimal ? 30 : 15;
-  const newElo = Math.max(800, prev.dsaEloRating + eloDelta);
-
-  // XP & Coins
-  let newXp = prev.xp + 45;
-  let newLevel = prev.level;
-  let newXpToNext = prev.xpToNextLevel;
-  let newCoins = prev.coins + 15;
-
-  if (newXp >= newXpToNext) {
-    newLevel += 1;
-    newXp = newXp - newXpToNext;
-    newXpToNext = newLevel * 100;
-    newCoins += 25;
-  }
+  const newEasy = prev.codingStats.easyCount + (isFirstSolve && isBeginner ? 1 : 0);
+  const newMedium = prev.codingStats.mediumCount + (isFirstSolve && isIntermediate ? 1 : 0);
+  const newHard = prev.codingStats.hardCount + (isFirstSolve && !isBeginner && !isIntermediate ? 1 : 0);
 
   // Update Radar Skills by program category
   const catLower = details.category.toLowerCase();
@@ -513,44 +616,21 @@ export const recordCodingLabExecution = (
     newRadar.foundations = boostSkill(newRadar.foundations);
   }
 
-  // Update Activity History
-  const todayStr = new Date().toISOString().split('T')[0];
-  const updatedActivityHistory = [...prev.activityHistory];
-  const todayIdx = updatedActivityHistory.findIndex((h) => h.date === todayStr);
-  if (todayIdx !== -1) {
-    updatedActivityHistory[todayIdx] = {
-      ...updatedActivityHistory[todayIdx],
-      count: updatedActivityHistory[todayIdx].count + 1,
-      hours: +( (updatedActivityHistory[todayIdx].hours || 0) + 0.4 ).toFixed(1)
-    };
-  } else {
-    updatedActivityHistory.push({ date: todayStr, count: 1, hours: 0.4 });
-  }
-
-  // Update weeklyActivity (the 7-day bar chart!)
-  const updatedWeekly = prev.weeklyActivity.map((day, idx) => {
-    // Last element is today
-    if (idx === prev.weeklyActivity.length - 1) {
-      return {
-        ...day,
-        hoursSpent: +((day.hoursSpent || 0) + 0.5).toFixed(1),
-        submissionsCount: (day.submissionsCount || 0) + 1,
-        hasActivity: true
-      };
-    }
-    return day;
-  });
-
   const updatedData: StudentDashboardData = {
     ...prev,
-    dsaEloRating: newElo,
-    level: newLevel,
-    xp: newXp,
-    xpToNextLevel: newXpToNext,
-    coins: newCoins,
+    streakDays: progress.streakDays,
+    bestStreak: progress.bestStreak,
+    activeDays: progress.activeDays,
+    lastActiveDate: progress.lastActiveDate,
+    level: progress.level,
+    xp: progress.xp,
+    totalXp: progress.totalXp,
+    xpToNextLevel: progress.xpToNextLevel,
+    coins: progress.coins,
+    rewardedActionKeys: progress.rewardedActionKeys,
     radarSkills: newRadar,
-    weeklyActivity: updatedWeekly,
-    activityHistory: updatedActivityHistory,
+    weeklyActivity: progress.weeklyActivity,
+    activityHistory: progress.activityHistory,
     codingStats: {
       ...prev.codingStats,
       totalSolved: newSolved,
@@ -599,8 +679,10 @@ export const sanitizeStudentData = (raw: any, userEmail: string, userName: strin
     dsaEloRating: typeof raw.dsaEloRating === 'number' ? raw.dsaEloRating : 800,
     level: typeof raw.level === 'number' ? raw.level : 1,
     xp: typeof raw.xp === 'number' ? raw.xp : 0,
+    totalXp: typeof raw.totalXp === 'number' ? raw.totalXp : (typeof raw.xp === 'number' ? raw.xp : 0),
     xpToNextLevel: typeof raw.xpToNextLevel === 'number' ? raw.xpToNextLevel : 100,
     coins: typeof raw.coins === 'number' ? raw.coins : 20,
+    rewardedActionKeys: Array.isArray(raw.rewardedActionKeys) ? raw.rewardedActionKeys : [],
 
     overallMasteryScore: typeof raw.overallMasteryScore === 'number' ? raw.overallMasteryScore : baseline.overallMasteryScore,
     theoryMasteryScore: typeof raw.theoryMasteryScore === 'number' ? raw.theoryMasteryScore : baseline.theoryMasteryScore,
@@ -640,6 +722,20 @@ export const sanitizeStudentData = (raw: any, userEmail: string, userName: strin
 };
 
 export const fetchStudentDashboardData = async (userEmail: string, userName: string): Promise<StudentDashboardData> => {
+  // Read local storage first so Supabase profile hydration never wipes onboardingProfile or local milestones
+  let localData: any = null;
+  const cached = localStorage.getItem(DASHBOARD_STORAGE_KEY) || localStorage.getItem('algopath_learner_dashboard_data');
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached);
+      if (parsed && (!userEmail || parsed.email === userEmail)) {
+        localData = parsed;
+      }
+    } catch {
+      // Ignore corrupt cache
+    }
+  }
+
   // 1. Try fetching from Supabase if configured
   if (isSupabaseConfigured && supabase) {
     try {
@@ -652,35 +748,60 @@ export const fetchStudentDashboardData = async (userEmail: string, userName: str
           .single();
 
         if (profile) {
+          const remoteAssessments = Array.isArray(profile.recent_assessments) ? profile.recent_assessments : [];
+          const localAssessments = Array.isArray(localData?.recentAssessments) ? localData.recentAssessments : [];
+          const mergedAssessments =
+            localAssessments.length >= remoteAssessments.length ? localAssessments : remoteAssessments;
+
           const rawData = {
+            ...(localData || {}),
             studentId: user.id,
             email: user.email || userEmail,
-            name: profile.name || userName,
-            levelBadge: profile.level_badge,
-            streakDays: profile.streak_days,
-            bestStreak: profile.best_streak,
-            activeDays: profile.active_days,
-            dsaEloRating: profile.dsa_elo,
-            level: profile.level,
-            xp: profile.xp,
-            xpToNextLevel: profile.xp_to_next,
-            coins: profile.coins,
-            overallMasteryScore: profile.overall_mastery,
-            theoryMasteryScore: profile.theoretical_mastery,
-            codingProficiencyScore: profile.coding_proficiency,
-            radarSkills: profile.radar_skills,
-            moduleMetrics: profile.module_stats,
-            strongConcepts: profile.strong_concepts,
-            weakConcepts: profile.weak_concepts,
-            recentAssessments: profile.recent_assessments,
-            codingStats: profile.coding_stats,
-            weeklyActivity: profile.weekly_activity,
-            activityHistory: profile.activity_history,
-            recommendation: profile.recommendation,
-            revisionItems: profile.revision_items
+            name: profile.name || localData?.name || userName,
+            levelBadge: profile.level_badge ?? localData?.levelBadge,
+            streakDays:
+              typeof localData?.streakDays === 'number' && localData.streakDays > (profile.streak_days || 0)
+                ? localData.streakDays
+                : profile.streak_days ?? localData?.streakDays,
+            bestStreak:
+              typeof localData?.bestStreak === 'number' && localData.bestStreak > (profile.best_streak || 0)
+                ? localData.bestStreak
+                : profile.best_streak ?? localData?.bestStreak,
+            activeDays:
+              typeof localData?.activeDays === 'number' && localData.activeDays > (profile.active_days || 0)
+                ? localData.activeDays
+                : profile.active_days ?? localData?.activeDays,
+            lastActiveDate: localData?.lastActiveDate ?? profile.last_active_date,
+            onboardingProfile: profile.onboarding_profile !== undefined ? profile.onboarding_profile : (localData?.onboardingProfile ?? null),
+            selfAssessedTier: profile.self_assessed_tier ?? localData?.selfAssessedTier ?? null,
+            diagnosticCompleted:
+              typeof profile.diagnostic_completed === 'boolean'
+                ? profile.diagnostic_completed
+                : Boolean(localData?.diagnosticCompleted || localData?.onboardingProfile),
+            diagnosticScore: profile.diagnostic_score ?? localData?.diagnosticScore ?? null,
+            dsaEloRating: profile.dsa_elo ?? localData?.dsaEloRating,
+            level: Math.max(profile.level || 1, localData?.level || 1),
+            xp: (localData?.totalXp || 0) >= (profile.xp || 0) ? (localData?.xp ?? profile.xp) : profile.xp,
+            totalXp: Math.max(profile.total_xp || 0, localData?.totalXp || 0, localData?.xp || 0, profile.xp || 0),
+            xpToNextLevel: profile.xp_to_next ?? localData?.xpToNextLevel,
+            coins: Math.max(profile.coins ?? 20, localData?.coins ?? 20),
+            rewardedActionKeys: Array.isArray(localData?.rewardedActionKeys) ? localData.rewardedActionKeys : [],
+            overallMasteryScore: localData?.overallMasteryScore ?? profile.overall_mastery,
+            theoryMasteryScore: localData?.theoryMasteryScore ?? profile.theoretical_mastery,
+            codingProficiencyScore: localData?.codingProficiencyScore ?? profile.coding_proficiency,
+            radarSkills: localData?.radarSkills || profile.radar_skills,
+            moduleMetrics: (Array.isArray(localData?.moduleMetrics) && localData.moduleMetrics.length > 0) ? localData.moduleMetrics : profile.module_stats,
+            strongConcepts: (Array.isArray(localData?.strongConcepts) && localData.strongConcepts.length > 0) ? localData.strongConcepts : profile.strong_concepts,
+            weakConcepts: (Array.isArray(localData?.weakConcepts) && localData.weakConcepts.length > 0) ? localData.weakConcepts : profile.weak_concepts,
+            recentAssessments: mergedAssessments,
+            codingStats: (localData?.codingStats?.totalSolved || 0) >= (profile.coding_stats?.totalSolved || 0) ? localData?.codingStats : profile.coding_stats,
+            weeklyActivity: localData?.weeklyActivity || profile.weekly_activity,
+            activityHistory: localData?.activityHistory || profile.activity_history,
+            recommendation: localData?.recommendation || profile.recommendation,
+            revisionItems: profile.revision_items || localData?.revisionItems
           };
           const sanitized = sanitizeStudentData(rawData, userEmail, userName);
-          saveStudentDashboardData(sanitized);
+          localStorage.setItem(DASHBOARD_STORAGE_KEY, JSON.stringify(sanitized));
           return sanitized;
         }
       }
@@ -690,18 +811,10 @@ export const fetchStudentDashboardData = async (userEmail: string, userName: str
   }
 
   // 2. Local Storage Persistence with Schema Sanitization
-  const cached = localStorage.getItem(DASHBOARD_STORAGE_KEY) || localStorage.getItem('algopath_learner_dashboard_data');
-  if (cached) {
-    try {
-      const parsed = JSON.parse(cached);
-      if (parsed.email === userEmail) {
-        const sanitized = sanitizeStudentData(parsed, userEmail, userName);
-        saveStudentDashboardData(sanitized);
-        return sanitized;
-      }
-    } catch {
-      // Fallback
-    }
+  if (localData) {
+    const sanitized = sanitizeStudentData(localData, userEmail, userName);
+    saveStudentDashboardData(sanitized);
+    return sanitized;
   }
 
   // 3. Generate structured baseline student data with clean 0 / null defaults
@@ -751,6 +864,7 @@ export const clearOnboardingLevelData = (prev: StudentDashboardData): StudentDas
 };
 
 // Computes initial dashboard metrics & personalized path recommendation from 3-step onboarding
+// Rule: Self-assessment opens selected modules & sets NEXT entry point, without faking earned Mastery or Completed Lessons.
 export const applyOnboardingAssessment = (
   prev: StudentDashboardData,
   input: {
@@ -759,7 +873,7 @@ export const applyOnboardingAssessment = (
     confidenceByTopic: Record<string, OnboardingConfidence>;
   }
 ): StudentDashboardData => {
-  const isFresher = input.level === 'fresher' || input.selectedTopics.length === 0;
+  const isFresher = input.level === 'fresher';
   const selected = isFresher ? [] : input.selectedTopics;
 
   const scoreMap: Record<OnboardingConfidence, number> = {
@@ -771,11 +885,49 @@ export const applyOnboardingAssessment = (
 
   const topicScores: Record<string, number> = {};
   selected.forEach((topicId) => {
-    const conf = input.confidenceByTopic[topicId] || 'needs_revision';
-    topicScores[topicId] = scoreMap[conf] ?? 40;
+    const conf = input.confidenceByTopic[topicId];
+    // If Step 3 rating is omitted/skipped, mark 0 (unverified) rather than falsely penalizing or inflating
+    topicScores[topicId] = conf ? (scoreMap[conf] ?? 0) : 0;
   });
 
-  // Aggregate per-module confidence scores across the 5 Linear DSA modules
+  // Concept-level overlap mapping so coarse module cards aren't falsely flagged weak
+  const TOPIC_TO_CONCEPT_IDS: Record<string, string[]> = {
+    fundamentals: Array.from({ length: 19 }, (_, i) => `PF${String(i + 1).padStart(2, '0')}`),
+    complexity: ['PF12', 'PF19', 'AR05', 'AR08'],
+    arrays: [
+      'AR01', 'AR02', 'AR03', 'AR04', 'AR05', 'AR06', 'AR07', 'AR09',
+      'AR11', 'AR12', 'AR13', 'AR14', 'AR15', 'AR16', 'AR18',
+      'AR22', 'AR23', 'AR24', 'AR25', 'AR26', 'AR27', 'AR28', 'AR29'
+    ],
+    searching: ['AR08', 'AR30'],
+    sorting: ['AR10', 'AR17'],
+    two_pointers: ['AR19', 'AR20', 'AR21'],
+    strings: ['AR19', 'AR20', 'AR21'],
+    linked_lists: Array.from({ length: 25 }, (_, i) => `LL${String(i + 1).padStart(2, '0')}`),
+    stacks: Array.from({ length: 34 }, (_, i) => `ST${String(i + 1).padStart(2, '0')}`),
+    queues: Array.from({ length: 32 }, (_, i) => `QU${String(i + 1).padStart(2, '0')}`)
+  };
+
+  const conceptRatings: Record<string, OnboardingConfidence | 'unverified'> = {};
+  const confPriority: Record<OnboardingConfidence | 'unverified', number> = {
+    needs_revision: 4,
+    unverified: 3,
+    can_implement: 2,
+    solve_basic: 1,
+    solve_complex: 0
+  };
+  selected.forEach((topicId) => {
+    const rating: OnboardingConfidence | 'unverified' =
+      input.confidenceByTopic[topicId] || 'unverified';
+    (TOPIC_TO_CONCEPT_IDS[topicId] || []).forEach((cid) => {
+      const existing = conceptRatings[cid];
+      if (!existing || confPriority[rating] > confPriority[existing]) {
+        conceptRatings[cid] = rating;
+      }
+    });
+  });
+
+  // Aggregate per-module baseline only for skill radar & module preview without faking completed lessons
   const moduleTopicBuckets: Record<string, number[]> = {
     foundations: [],
     arrays: [],
@@ -785,7 +937,7 @@ export const applyOnboardingAssessment = (
   };
 
   ONBOARDING_TOPICS.forEach((topic) => {
-    if (topicScores[topic.id] !== undefined) {
+    if (topicScores[topic.id] !== undefined && topicScores[topic.id] > 0) {
       moduleTopicBuckets[topic.moduleId].push(topicScores[topic.id]);
     }
   });
@@ -794,144 +946,181 @@ export const applyOnboardingAssessment = (
     arr.length > 0 ? Math.round(arr.reduce((s, v) => s + v, 0) / arr.length) : 0;
 
   const newRadar: SkillRadarData = {
-    foundations: isFresher ? 0 : avg(moduleTopicBuckets.foundations),
-    arrays: isFresher ? 0 : avg(moduleTopicBuckets.arrays),
-    linkedLists: isFresher ? 0 : avg(moduleTopicBuckets['linked-lists']),
-    stacks: isFresher ? 0 : avg(moduleTopicBuckets.stacks),
-    queues: isFresher ? 0 : avg(moduleTopicBuckets.queues)
+    foundations: isFresher ? 0 : Math.max(prev.radarSkills?.foundations || 0, avg(moduleTopicBuckets.foundations)),
+    arrays: isFresher ? 0 : Math.max(prev.radarSkills?.arrays || 0, avg(moduleTopicBuckets.arrays)),
+    linkedLists: isFresher ? 0 : Math.max(prev.radarSkills?.linkedLists || 0, avg(moduleTopicBuckets['linked-lists'])),
+    stacks: isFresher ? 0 : Math.max(prev.radarSkills?.stacks || 0, avg(moduleTopicBuckets.stacks)),
+    queues: isFresher ? 0 : Math.max(prev.radarSkills?.queues || 0, avg(moduleTopicBuckets.queues))
   };
 
-  const moduleScoreById: Record<string, number> = {
-    foundations: newRadar.foundations,
-    arrays: newRadar.arrays,
-    'linked-lists': newRadar.linkedLists,
-    stacks: newRadar.stacks,
-    queues: newRadar.queues
-  };
+  // Preserve real earned completedLessons / theoryProgress when user updates onboarding
+  const existingModuleById: Record<string, ModuleMetric> = {};
+  (prev.moduleMetrics || []).forEach((m) => {
+    existingModuleById[m.id] = m;
+  });
 
-  // Update Module Metrics cleanly from onboarding baseline (clearing stale level data)
   const newModules: ModuleMetric[] = DEFAULT_MODULE_METRICS.map((baseMod) => {
-    const modScore = moduleScoreById[baseMod.id] || 0;
-    const completedLessons =
-      modScore > 0 ? Math.min(baseMod.totalLessons, Math.round((modScore / 100) * baseMod.totalLessons)) : 0;
+    const existing = existingModuleById[baseMod.id];
+    const hasSelectedForMod = ONBOARDING_TOPICS.some(
+      (t) => t.moduleId === baseMod.id && selected.includes(t.id)
+    );
+    const earnedCompleted = existing?.completedLessons || 0;
+    const earnedTheory = existing?.theoryProgress || 0;
     return {
       ...baseMod,
-      theoryProgress: modScore,
-      completedLessons,
+      theoryProgress: earnedTheory,
+      completedLessons: earnedCompleted,
       status:
-        modScore >= 85
+        earnedTheory >= 80
           ? 'completed'
-          : modScore > 0
-          ? 'in_progress'
-          : 'not_started'
+          : earnedCompleted > 0 || earnedTheory > 0 || hasSelectedForMod
+            ? 'in_progress'
+            : baseMod.id === 'foundations'
+              ? 'in_progress'
+              : 'not_started'
     };
   });
 
   const { theoryScore, codingScore, overall } = calculateAggregateMastery(newModules);
 
-  // Build Strong & Weak concepts from confidence ratings
+  // Build Strong & Weak concept indicators from explicit ratings
   const strongConcepts = ONBOARDING_TOPICS.filter(
     (t) => (topicScores[t.id] || 0) >= 80
   ).map((t) => ({
     concept: t.title,
     category: 'theory' as const,
     status: 'mastered' as const,
-    masteryPercentage: topicScores[t.id],
-    diagnosticEvidence: `Self-assessed confidence: ${
-      CONFIDENCE_OPTIONS.find((c) => c.id === input.confidenceByTopic[t.id])?.label || 'Strong'
-    }`
+    masteryPercentage: 0,
+    diagnosticEvidence: `Self-assessed: ${CONFIDENCE_OPTIONS.find((c) => c.id === input.confidenceByTopic[t.id])?.label || 'Strong'
+      } (Verify via Graded Assessment)`
   }));
 
   const weakConcepts = ONBOARDING_TOPICS.filter(
-    (t) => topicScores[t.id] !== undefined && topicScores[t.id] < 60
+    (t) => input.confidenceByTopic[t.id] === 'needs_revision'
   ).map((t) => ({
     concept: t.title,
     category: 'theory' as const,
     status: 'weak' as const,
-    masteryPercentage: topicScores[t.id],
+    masteryPercentage: 0,
     diagnosticEvidence: 'Marked as needing revision during onboarding.'
   }));
 
-  // Determine exact recommended next step in Linear DSA order
-  const orderedPath: {
-    moduleKey: keyof typeof moduleScoreById;
-    moduleName: string;
-    noteId: string;
-    nodeId: string;
-    label: string;
-  }[] = [
-    {
-      moduleKey: 'foundations',
-      moduleName: 'Programming Foundations',
-      noteId: 'F01',
-      nodeId: 'F01',
-      label: 'Variables, Data Types & Foundations (F01)'
-    },
-    {
-      moduleKey: 'arrays',
-      moduleName: 'Static & Dynamic Arrays',
-      noteId: 'A01',
-      nodeId: 'D01-A01',
-      label: 'Arrays & Contiguous Memory (A01)'
-    },
-    {
-      moduleKey: 'linked-lists',
-      moduleName: 'Linked Lists (Singly & Doubly)',
-      noteId: 'LL01',
-      nodeId: 'D02-L01',
-      label: 'Introduction to Linked Lists (LL01)'
-    },
-    {
-      moduleKey: 'stacks',
-      moduleName: 'Stacks (LIFO Architecture)',
-      noteId: 'ST01',
-      nodeId: 'D03-S01',
-      label: 'Introduction to Stacks (ST01)'
-    },
-    {
-      moduleKey: 'queues',
-      moduleName: 'Queues & Circular Buffers',
-      noteId: 'Q01',
-      nodeId: 'D04-Q01',
-      label: 'Introduction to Queues (Q01)'
-    }
-  ];
-
+  // Determine exact recommended next step honoring non-linear subset & confidence tier
   let recommendedNodeId = 'F01';
   let recommendedNoteId = 'F01';
   let recommendedModuleName = 'Programming Foundations';
   let recommendedTopicLabel = 'Variables, Data Types & Foundations (F01)';
   let recommendedPathSummary =
-    'New to C++ & DSA — start fresh at Foundations (F01) and progress through Arrays, Linked Lists, Stacks, and Queues.';
+    'New to C++ & DSA — start at Foundations (F01) and unlock levels by passing Graded Assessments.';
+
+  const entryForTopic = (topicId: string, conf?: OnboardingConfidence): { noteId: string; nodeId: string } => {
+    const solveBasicMap: Record<string, string> = {
+      fundamentals: 'F05',
+      complexity: 'A01',
+      arrays: 'A03',
+      searching: 'A02',
+      sorting: 'A03',
+      two_pointers: 'A05',
+      strings: 'STR',
+      linked_lists: 'LL03',
+      stacks: 'ST04',
+      queues: 'Q04'
+    };
+    const solveComplexMap: Record<string, string> = {
+      fundamentals: 'F07',
+      complexity: 'A02',
+      arrays: 'A06',
+      searching: 'A02',
+      sorting: 'A05',
+      two_pointers: 'A05',
+      strings: 'STR',
+      linked_lists: 'LL05',
+      stacks: 'ST06',
+      queues: 'Q06'
+    };
+    const implMap: Record<string, string> = {
+      fundamentals: 'F02',
+      complexity: 'A01',
+      arrays: 'A02',
+      searching: 'A02',
+      sorting: 'A03',
+      two_pointers: 'A05',
+      strings: 'STR',
+      linked_lists: 'LL02',
+      stacks: 'ST02',
+      queues: 'Q02'
+    };
+
+    const topic = ONBOARDING_TOPICS.find((t) => t.id === topicId);
+    const fallback = topic?.defaultStartNoteId || 'F01';
+    let noteId = fallback;
+    if (conf === 'solve_complex') noteId = solveComplexMap[topicId] || fallback;
+    else if (conf === 'solve_basic') noteId = solveBasicMap[topicId] || fallback;
+    else if (conf === 'can_implement') noteId = implMap[topicId] || fallback;
+
+    return { noteId, nodeId: noteId === 'STR' ? 'A02-TP' : noteId };
+  };
 
   if (!isFresher) {
-    // Priority 1: Revise first selected topic that needs revision (< 60%)
-    const firstNeedsRevision = ONBOARDING_TOPICS.find(
-      (t) => topicScores[t.id] !== undefined && topicScores[t.id] < 60
-    );
-
-    if (firstNeedsRevision) {
-      recommendedNodeId = firstNeedsRevision.conceptNodeId;
-      recommendedNoteId = firstNeedsRevision.defaultStartNoteId;
-      recommendedModuleName =
-        DEFAULT_MODULE_METRICS.find((m) => m.id === firstNeedsRevision.moduleId)?.name ||
-        'Linear DSA Track';
-      recommendedTopicLabel = `${firstNeedsRevision.title} (${firstNeedsRevision.defaultStartNoteId})`;
-      recommendedPathSummary = `Revise ${firstNeedsRevision.title} first, then continue sequentially through the rest of Linear Data Structures.`;
+    if (selected.length === 0) {
+      if (input.level === 'advanced') {
+        recommendedNodeId = 'F07';
+        recommendedNoteId = 'F07';
+        recommendedModuleName = 'Programming Foundations';
+        recommendedTopicLabel = 'Structures & References (F07)';
+        recommendedPathSummary =
+          'Advanced calibration (F01–F07) — challenge Foundations Capstone (F07) Graded Evaluation or choose studied DSA topics in Step 2.';
+      } else {
+        recommendedNodeId = 'F05';
+        recommendedNoteId = 'F05';
+        recommendedModuleName = 'Programming Foundations';
+        recommendedTopicLabel = 'Functions & Recursion Basics (F05)';
+        recommendedPathSummary =
+          'Foundations syntax pre-opened (F01–F05) — verify F05 or select studied DSA topics in Step 2 to open downstream branches.';
+      }
     } else {
-      // Priority 2: Start at the first unstudied / < 80% Linear DSA module
-      const nextStep =
-        orderedPath.find((step) => (moduleScoreById[step.moduleKey] || 0) < 80) ||
-        orderedPath[orderedPath.length - 1];
-      recommendedNodeId = nextStep.nodeId;
-      recommendedNoteId = nextStep.noteId;
-      recommendedModuleName = nextStep.moduleName;
-      recommendedTopicLabel = nextStep.label;
+      const firstWeakTopic = ONBOARDING_TOPICS.find(
+        (t) => selected.includes(t.id) && input.confidenceByTopic[t.id] === 'needs_revision'
+      );
+      const firstUnratedTopic = ONBOARDING_TOPICS.find(
+        (t) => selected.includes(t.id) && !input.confidenceByTopic[t.id]
+      );
+      const firstImplTopic = ONBOARDING_TOPICS.find(
+        (t) => selected.includes(t.id) && input.confidenceByTopic[t.id] === 'can_implement'
+      );
+      const firstBasicTopic = ONBOARDING_TOPICS.find(
+        (t) => selected.includes(t.id) && input.confidenceByTopic[t.id] === 'solve_basic'
+      );
+      const firstComplexTopic = ONBOARDING_TOPICS.find(
+        (t) => selected.includes(t.id) && input.confidenceByTopic[t.id] === 'solve_complex'
+      );
 
-      const strongList = strongConcepts.map((s) => s.concept).slice(0, 3).join(', ');
-      recommendedPathSummary = strongList
-        ? `Strong baseline in ${strongList}. Next recommended step: ${nextStep.label}.`
-        : `Ready to begin at ${nextStep.label} and build through the Linear DSA roadmap.`;
+      const chosenTopic =
+        firstWeakTopic ||
+        firstUnratedTopic ||
+        firstImplTopic ||
+        firstBasicTopic ||
+        firstComplexTopic;
+
+      if (chosenTopic) {
+        const chosenConf = input.confidenceByTopic[chosenTopic.id];
+        const target = entryForTopic(chosenTopic.id, chosenConf);
+        recommendedNodeId = target.nodeId;
+        recommendedNoteId = target.noteId;
+        recommendedModuleName =
+          DEFAULT_MODULE_METRICS.find((m) => m.id === chosenTopic.moduleId)?.name ||
+          'Linear DSA Track';
+        recommendedTopicLabel = `${chosenTopic.title} (${target.noteId})`;
+        if (chosenConf === 'needs_revision') {
+          recommendedPathSummary = `Revise ${chosenTopic.title} first (${target.noteId}), while your other selected topics stay open to explore.`;
+        } else if (chosenConf === 'solve_complex') {
+          recommendedPathSummary = `Challenge ${chosenTopic.title} Capstone Evaluation (${target.noteId}) to verify mastery and unlock downstream levels.`;
+        } else if (chosenConf === 'solve_basic') {
+          recommendedPathSummary = `Skip intro notes — verify ${chosenTopic.title} via Graded Evaluation & Problem Solving (${target.noteId}).`;
+        } else {
+          recommendedPathSummary = `Verify ${chosenTopic.title} (${target.noteId}) via Practice & Graded Assessment to lock in Mastery.`;
+        }
+      }
     }
   }
 
@@ -946,15 +1135,17 @@ export const applyOnboardingAssessment = (
     input.level === 'advanced'
       ? 'advanced'
       : input.level === 'intermediate'
-      ? 'intermediate'
-      : 'basic';
+        ? 'intermediate'
+        : 'basic';
 
-  const selectedScores = Object.values(topicScores);
+  const ratedValues = selected
+    .map((id) => topicScores[id])
+    .filter((v) => typeof v === 'number' && v > 0);
   const overallOnboardingScore = isFresher
     ? 0
-    : selectedScores.length > 0
-    ? Math.round(selectedScores.reduce((a, b) => a + b, 0) / selectedScores.length)
-    : 0;
+    : ratedValues.length > 0
+      ? Math.round(ratedValues.reduce((a, b) => a + b, 0) / ratedValues.length)
+      : 0;
 
   const onboardingProfile: OnboardingProfile = {
     level: input.level,
@@ -962,6 +1153,7 @@ export const applyOnboardingAssessment = (
     selectedTopics: selected,
     confidenceByTopic: input.confidenceByTopic,
     topicScores,
+    conceptRatings,
     recommendedStartNodeId: recommendedNodeId,
     recommendedStartNoteId: recommendedNoteId,
     recommendedPathSummary,

@@ -35,6 +35,8 @@ import {
 import {
   fetchStudentDashboardData,
   createInitialStudentData,
+  recordNoteCompletion,
+  recordPracticeAttempt,
   recordCompletedAssessment,
   recordCodingLabExecution,
   applyOnboardingAssessment,
@@ -107,6 +109,8 @@ const AppContent: React.FC = () => {
   const [evaluationTopic, setEvaluationTopic] = useState<string>('F01');
   const [evaluationEntryMode, setEvaluationEntryMode] = useState<'overview' | 'practice' | 'evaluation'>('overview');
   const [activeNoteId, setActiveNoteId] = useState<string>('F01');
+  const [activeConceptId, setActiveConceptId] = useState<string | null>(null);
+  const [noteNavNonce, setNoteNavNonce] = useState<number>(0);
   const [activeProblemId, setActiveProblemId] = useState<string>('ARR-001');
   const [visualizerCode, setVisualizerCode] = useState<string>('');
   const [visualizerInput, setVisualizerInput] = useState<string>('');
@@ -130,16 +134,29 @@ const AppContent: React.FC = () => {
     }
   }, []);
 
-  // Fetch or calculate dashboard data when user logs in
+  // Fetch dashboard data only when the signed-in user identity changes (not on badge/profile metadata edits)
+  const userIdentityId = user?.id || '';
+  const userIdentityEmail = user?.email || '';
+  const userIdentityName = user?.name || '';
+
   useEffect(() => {
-    if (user) {
-      fetchStudentDashboardData(user.email, user.name)
-        .then((data) => setDashboardData(data))
-        .catch(() => {
-          setDashboardData(createInitialStudentData(user.id, user.email, user.name));
-        });
-    }
-  }, [user]);
+    if (!userIdentityId) return;
+    let cancelled = false;
+    fetchStudentDashboardData(userIdentityEmail, userIdentityName)
+      .then((loaded) => {
+        if (!cancelled) setDashboardData(loaded);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDashboardData(
+            createInitialStudentData(userIdentityId, userIdentityEmail, userIdentityName)
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userIdentityId, userIdentityEmail]);
 
   const handleOpenAuth = (mode: AuthMode) => {
     setAuthMode(mode);
@@ -168,6 +185,10 @@ const AppContent: React.FC = () => {
     if (tab === 'evaluation') {
       setEvaluationEntryMode('overview');
     }
+    if (tab === 'learning-path') {
+      setActiveConceptId(null);
+      setNoteNavNonce(0);
+    }
     setCurrentTab(tab);
     setIsSidebarOpen(false); // Whole page window for all pages!
   };
@@ -183,52 +204,69 @@ const AppContent: React.FC = () => {
     selectedTopics: string[];
     confidenceByTopic: Record<string, OnboardingConfidence>;
   }) => {
-    setDashboardData((prev) => {
-      const base =
-        prev ||
-        (user
-          ? createInitialStudentData(user.id, user.email, user.name)
-          : null);
-      if (!base) return prev;
-      const updated = applyOnboardingAssessment(base, input);
-      if (user) {
-        const updatedProfile: StudentProfile = {
-          ...user,
-          levelBadge: updated.levelBadge,
-          selfAssessedTier: updated.selfAssessedTier,
-          diagnosticCompleted: true,
-          diagnosticScore: updated.diagnosticScore
-        };
-        setUser(updatedProfile);
-        saveProfile(updatedProfile);
-      }
-      return updated;
-    });
+    const base =
+      dashboardData ||
+      (user ? createInitialStudentData(user.id, user.email, user.name) : null);
+    if (!base) return;
+
+    const updated = applyOnboardingAssessment(base, input);
+    setDashboardData(updated);
+
+    if (user) {
+      const updatedProfile: StudentProfile = {
+        ...user,
+        levelBadge: updated.levelBadge,
+        selfAssessedTier: updated.selfAssessedTier,
+        diagnosticCompleted: true,
+        diagnosticScore: updated.diagnosticScore
+      };
+      setUser(updatedProfile);
+      saveProfile(updatedProfile);
+    }
     setCurrentTab('concept-maps');
   };
 
   const handleResetOnboarding = () => {
+    if (!dashboardData) return;
+    const cleared = clearOnboardingLevelData(dashboardData);
+    setDashboardData(cleared);
+
+    if (user) {
+      const resetProfile: StudentProfile = {
+        ...user,
+        levelBadge: cleared.levelBadge,
+        selfAssessedTier: null,
+        diagnosticCompleted: false,
+        diagnosticScore: null
+      };
+      setUser(resetProfile);
+      saveProfile(resetProfile);
+    }
+  };
+
+  const handleNavigateToNote = (noteId: string, conceptId?: string) => {
+    setActiveNoteId(noteId);
+    setActiveConceptId(conceptId || null);
+    setNoteNavNonce((n) => n + 1);
+    setCurrentTab('learning-path');
+  };
+
+  const handleRecordNoteCompletion = (noteId: string) => {
     setDashboardData((prev) => {
       if (!prev) return prev;
-      const cleared = clearOnboardingLevelData(prev);
-      if (user) {
-        const resetProfile: StudentProfile = {
-          ...user,
-          levelBadge: cleared.levelBadge,
-          selfAssessedTier: null,
-          diagnosticCompleted: false,
-          diagnosticScore: null
-        };
-        setUser(resetProfile);
-        saveProfile(resetProfile);
-      }
-      return cleared;
+      return recordNoteCompletion(prev, noteId);
     });
   };
 
-  const handleNavigateToNote = (noteId: string) => {
-    setActiveNoteId(noteId);
-    setCurrentTab('learning-path');
+  const handleRecordPracticeAttempt = (
+    topicId: string,
+    questionId: string,
+    isCorrect: boolean
+  ) => {
+    setDashboardData((prev) => {
+      if (!prev) return prev;
+      return recordPracticeAttempt(prev, topicId, questionId, isCorrect);
+    });
   };
 
   const handleRecordAssessment = (record: AssessmentRecord) => {
@@ -320,8 +358,11 @@ const AppContent: React.FC = () => {
           {currentTab === 'learning-path' && (
             <LearningPathView
               initialNoteId={activeNoteId}
+              initialConceptId={activeConceptId}
+              noteNavNonce={noteNavNonce}
               onStartEvaluation={handleStartEvaluation}
               onNavigateTab={handleSelectTab}
+              onNoteCompleted={handleRecordNoteCompletion}
             />
           )}
 
@@ -332,6 +373,7 @@ const AppContent: React.FC = () => {
               onNavigateToNote={handleNavigateToNote}
               onNavigateTab={handleSelectTab}
               onRecordAssessment={handleRecordAssessment}
+              onPracticeAttempt={handleRecordPracticeAttempt}
             />
           )}
 
@@ -344,15 +386,22 @@ const AppContent: React.FC = () => {
 
           {currentTab === 'concept-maps' && (
             <ConceptMapsView
+              dashboardData={data}
               onNavigateToNote={handleNavigateToNote}
               onStartEvaluation={handleStartEvaluation}
               onNavigateTab={handleSelectTab}
+              onOpenProblem={handleOpenProblem}
+              onOpenLevelModal={() => {
+                setCurrentTab('dashboard');
+                setIsLevelModalOpen(true);
+              }}
             />
           )}
 
           {currentTab === 'problemset' && (
             <ProblemCatalogView
               onSelectProblem={handleOpenProblem}
+              onNavigateToNote={handleNavigateToNote}
               onNavigateTab={handleSelectTab}
             />
           )}

@@ -23,6 +23,8 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { OnboardingLevelModal } from './OnboardingLevelModal';
+import { computeAllNodeProgress } from '../data/conceptMapGraph';
+import { loadTopicPracticeStore } from './TopicPracticeTest';
 
 interface DashboardViewProps {
   data: StudentDashboardData;
@@ -1063,17 +1065,63 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       onCloseChooseLevel();
     }
   };
-  const getEloTier = (elo?: number) => {
-    const safeElo = typeof elo === 'number' ? elo : 800;
-    if (safeElo >= 1500) return { title: 'Grandmaster', color: 'text-purple-700 bg-purple-50 border-purple-300' };
-    if (safeElo >= 1300) return { title: 'Platinum IV', color: 'text-cyan-700 bg-cyan-50 border-cyan-300' };
-    if (safeElo >= 1100) return { title: 'Gold III', color: 'text-amber-700 bg-amber-50 border-amber-300' };
-    if (safeElo >= 950) return { title: 'Silver II', color: 'text-slate-700 bg-slate-100 border-slate-300' };
-    return { title: 'Bronze I', color: 'text-emerald-700 bg-emerald-50 border-emerald-300' };
-  };
-
   const safeData = data || ({} as any);
-  const eloTier = getEloTier(safeData.dsaEloRating);
+
+  const chosenLevelMeta = useMemo(() => {
+    const lvl = safeData.onboardingProfile?.level;
+    if (lvl === 'fresher') {
+      return {
+        label: 'Beginner',
+        badgeClass: 'text-emerald-800 bg-emerald-50 border-emerald-200'
+      };
+    }
+    if (lvl === 'familiar') {
+      return {
+        label: 'Familiar',
+        badgeClass: 'text-cyan-800 bg-cyan-50 border-cyan-200'
+      };
+    }
+    if (lvl === 'intermediate') {
+      return {
+        label: 'Intermediate',
+        badgeClass: 'text-indigo-800 bg-indigo-50 border-indigo-200'
+      };
+    }
+    if (lvl === 'advanced') {
+      return {
+        label: 'Advanced',
+        badgeClass: 'text-amber-800 bg-amber-50 border-amber-200'
+      };
+    }
+    return {
+      label: 'Set Level',
+      badgeClass: 'text-slate-700 bg-slate-100 border-slate-200'
+    };
+  }, [safeData.onboardingProfile?.level]);
+
+  const mapSummary = useMemo(() => {
+    let completedNotes: Record<string, boolean> = {};
+    let solvedProblemIds: string[] = [];
+    try {
+      const savedNotes = localStorage.getItem('algopath_completed_notes_v1');
+      if (savedNotes) completedNotes = JSON.parse(savedNotes);
+    } catch (_) {}
+    try {
+      const savedSolved = localStorage.getItem('traceon_solved_problem_ids');
+      if (savedSolved) solvedProblemIds = JSON.parse(savedSolved);
+    } catch (_) {}
+    return computeAllNodeProgress({
+      dashboardData: safeData,
+      completedNotes,
+      practiceStore: loadTopicPracticeStore(),
+      solvedProblemIds
+    });
+  }, [safeData]);
+
+  const evalAttempts = (safeData.recentAssessments || []) as any[];
+  const passedEvalCount = evalAttempts.filter(
+    (a) => (a?.scorePercentage ?? a?.score ?? 0) >= 80
+  ).length;
 
   const totalCompletedLessons = (safeData.moduleMetrics || []).reduce(
     (acc: number, m: any) => acc + (m?.completedLessons || 0),
@@ -1128,7 +1176,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             Welcome back, <span className="text-emerald-600">{safeData.name || 'Learner'}</span>
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 font-medium">
-            Live algorithmic progress, gamified Elo rating, and real performance metrics synced with Supabase.
+            Live algorithmic progress, verified concept mastery, and daily consistency synced with Supabase.
           </p>
         </div>
 
@@ -1170,17 +1218,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* KPI 2: LEVEL & XP */}
-        <div className="lightning-border-cyan">
+        {/* KPI 2: CHOSEN LEVEL & XP RANK */}
+        <div
+          onClick={() => setShowChooseLevelModal(true)}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') setShowChooseLevelModal(true);
+          }}
+          title="Click to choose or update your starting level & topics"
+          className="lightning-border-cyan cursor-pointer group"
+        >
           <div className="lightning-inner p-4 space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-mono font-black uppercase text-slate-500">
-                LEVEL
+                LEVEL &amp; RANK
               </span>
-              <Award className="w-4 h-4 text-cyan-600" />
+              <Award className="w-4 h-4 text-cyan-600 group-hover:scale-110 transition-transform" />
             </div>
-            <div className="text-3xl font-black font-mono text-slate-950">
-              {safeData.level ?? 1}
+            <div className="flex items-baseline justify-between gap-1.5">
+              <span className="text-2xl font-black font-mono text-slate-950 truncate">
+                {chosenLevelMeta.label}
+              </span>
+              <span
+                className={`text-[9px] font-mono font-black px-1.5 py-0.5 rounded border shrink-0 ${chosenLevelMeta.badgeClass}`}
+              >
+                Rank {safeData.level ?? 1}
+              </span>
             </div>
             {/* XP Progress Bar */}
             <div className="space-y-1">
@@ -1191,32 +1255,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 />
               </div>
               <span className="text-[9px] font-mono text-slate-500 block truncate">
-                {safeData.xp ?? 0} / {safeData.xpToNextLevel || 100} XP to next
+                {safeData.xp ?? 0}/{safeData.xpToNextLevel || 100} XP &bull; Next Rank {(safeData.level ?? 1) + 1}
               </span>
             </div>
           </div>
         </div>
 
-        {/* KPI 3: STREAK */}
-        <div className="lightning-border-emerald">
+        {/* KPI 3: STUDY STREAK (REAL STUDY ACTIONS ONLY) */}
+        <div
+          title="Counts 1+ completed Note, Practice Drill, Coding submission, or Evaluation per day (not passive visits)"
+          className="lightning-border-emerald"
+        >
           <div className="lightning-inner p-4 space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-mono font-black uppercase text-slate-500">
-                STREAK
+                STUDY STREAK
               </span>
               <Flame className="w-4 h-4 text-amber-500 fill-amber-500" />
             </div>
             <div className="text-3xl font-black font-mono text-slate-950">
-              {safeData.streakDays ?? 1}d
+              {safeData.streakDays ?? 0}d
             </div>
             <div className="text-[10px] font-mono text-slate-600 font-semibold truncate">
-              Best: {safeData.bestStreak ?? 1}d &bull; {safeData.activeDays ?? 1} active
+              Best: {safeData.bestStreak ?? 0}d &bull; {safeData.activeDays ?? 0} study days
             </div>
           </div>
         </div>
 
-        {/* KPI 4: COINS (ALGOTOKENS) */}
-        <div className="lightning-border-rainbow">
+        {/* KPI 4: ALGOTOKENS (MILESTONE REWARDS) */}
+        <div
+          title="Earned from completing notes, practice drills, coding labs, graded evals, and rank ups"
+          className="lightning-border-rainbow"
+        >
           <div className="lightning-inner p-4 space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-mono font-black uppercase text-slate-500">
@@ -1228,30 +1298,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {safeData.coins ?? 20}
             </div>
             <div className="text-[10px] font-mono text-amber-800 font-semibold truncate">
-              {safeData.xp ?? 0} Total XP earned
+              Milestone Credits &bull; {safeData.totalXp ?? safeData.xp ?? 0} XP
             </div>
           </div>
         </div>
 
-        {/* KPI 5: DSA ELO RATING */}
-        <div className="lightning-border-emerald col-span-2 sm:col-span-1">
+        {/* KPI 5: VERIFIED MASTERY (CONCEPT GRAPH NODES VERIFIED >= 80%) */}
+        <div
+          onClick={() => onNavigateTab('concept-maps')}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') onNavigateTab('concept-maps');
+          }}
+          title="Open Concept Map to verify unlocked nodes via Graded Evaluations (>= 80%)"
+          className="lightning-border-emerald col-span-2 sm:col-span-1 cursor-pointer group"
+        >
           <div className="lightning-inner p-4 space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-mono font-black uppercase text-slate-500">
-                DSA ELO RATING
+                VERIFIED MASTERY
               </span>
-              <Trophy className="w-4 h-4 text-emerald-600" />
+              <Trophy className="w-4 h-4 text-emerald-600 group-hover:scale-110 transition-transform" />
             </div>
             <div className="flex items-baseline gap-2">
               <span className="text-3xl font-black font-mono text-slate-950">
-                {safeData.dsaEloRating ?? 800}
+                {mapSummary.summaryCounts.done}
               </span>
-              <span className={`text-[9px] font-mono font-black px-1.5 py-0.5 rounded border ${eloTier.color}`}>
-                {eloTier.title}
+              <span className="text-xs font-mono font-bold text-slate-500">
+                / {mapSummary.summaryCounts.totalNodes} Nodes
+              </span>
+              <span className="text-[9px] font-mono font-black px-1.5 py-0.5 rounded border text-cyan-800 bg-cyan-50 border-cyan-200 ml-auto">
+                {mapSummary.summaryCounts.openCount} Open
               </span>
             </div>
             <div className="text-[10px] font-mono text-emerald-800 font-semibold truncate">
-              Starts at 800 &bull; +35 on pass
+              Eval &ge; 80% verified &bull; Next: {mapSummary.recommendedNodeId}
             </div>
           </div>
         </div>
@@ -1412,14 +1494,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="p-3 rounded-2xl bg-amber-50/60 border border-amber-200 flex items-center justify-between">
                 <div className="space-y-0.5">
                   <span className="text-[9px] uppercase text-amber-800 font-bold block">
-                    Contest Elo Rating
+                    Graded Evals Passed
                   </span>
                   <span className="text-[10px] text-amber-700 font-semibold block truncate">
-                    {eloTier.title} (Floor 800)
+                    {evalAttempts.length > 0
+                      ? `${passedEvalCount} of ${evalAttempts.length} verified ≥ 80%`
+                      : 'Pass ≥ 80% to master nodes'}
                   </span>
                 </div>
                 <span className="text-xl font-black text-amber-900">
-                  {safeData.dsaEloRating ?? 800}
+                  {passedEvalCount}
                 </span>
               </div>
 

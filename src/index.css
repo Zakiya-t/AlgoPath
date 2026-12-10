@@ -102,6 +102,37 @@
   box-shadow: 0 18px 40px -4px rgba(16, 185, 129, 0.35), 0 0 30px rgba(99, 102, 241, 0.3);
 }
 
+.lightning-border-slate {
+  position: relative;
+  border-radius: 1.75rem;
+  background: linear-gradient(115deg, #cbd5e1, #94a3b8, #cbd5e1, #e2e8f0, #cbd5e1);
+  background-size: 300% 300%;
+  padding: 2.5px;
+  box-shadow: 0 4px 18px -2px rgba(100, 116, 139, 0.16);
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lightning-border-slate:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 30px -4px rgba(100, 116, 139, 0.25), 0 0 18px rgba(148, 163, 184, 0.2);
+}
+
+.lightning-border-indigo {
+  position: relative;
+  border-radius: 1.75rem;
+  background: linear-gradient(115deg, #6366f1, #818cf8, #a855f7, #6366f1);
+  background-size: 300% 300%;
+  animation: lightning-flow 4s ease infinite;
+  padding: 2.5px;
+  box-shadow: 0 4px 20px -2px rgba(99, 102, 241, 0.22);
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lightning-border-indigo:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 14px 34px -4px rgba(99, 102, 241, 0.35), 0 0 22px rgba(168, 85, 247, 0.25);
+}
+
 /* Inner Solid White Container (Guarantees zero bleed-through) */
 .lightning-inner {
   background: #FFFFFF;

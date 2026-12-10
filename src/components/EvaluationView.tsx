@@ -21,6 +21,7 @@ interface EvaluationViewProps {
   onNavigateToNote: (noteId: string) => void;
   onNavigateTab?: (tab: NavigationTab) => void;
   onRecordAssessment?: (record: AssessmentRecord) => void;
+  onPracticeAttempt?: (topicId: string, questionId: string, isCorrect: boolean) => void;
 }
 
 interface EvaluationQuestion {
@@ -137,7 +138,8 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
   initialEntryMode = 'overview',
   onNavigateToNote,
   onNavigateTab,
-  onRecordAssessment
+  onRecordAssessment,
+  onPracticeAttempt
 }) => {
   const [activePart, setActivePart] = useState<'practice' | 'evaluation'>(() =>
     initialEntryMode === 'evaluation' ? 'evaluation' : 'practice'
@@ -460,6 +462,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
             setActivePart('evaluation');
             setTestSubmitted(false);
           }}
+          onPracticeAttempt={onPracticeAttempt}
         />
       ) : activePart === 'evaluation' ? (
         <div className="space-y-6">

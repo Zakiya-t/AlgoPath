@@ -18,7 +18,8 @@ import {
   Code2,
   Terminal,
   CheckSquare,
-  Eye
+  Eye,
+  ArrowUpRight
 } from 'lucide-react';
 import { NavigationTab } from '../types';
 import {
@@ -28,11 +29,13 @@ import {
   DifficultyLevel,
   getProblemById
 } from '../data/placementQuestionBank';
+import { getProblemMapping, getConceptInfo } from '../data/problemConceptMapping';
+import { getNoteById } from '../data/learningNotes';
 import { PythonTutorVisualizer } from './PythonTutorVisualizer';
 import { traceCppCode, TraceStep } from '../services/cppTracerEngine';
 
 interface CodingLabViewProps {
-  onNavigateToNote?: (noteId: string) => void;
+  onNavigateToNote?: (noteId: string, conceptId?: string) => void;
   onNavigateTab?: (tab: NavigationTab) => void;
   onOpenVisualizer?: (code: string, input: string) => void;
   onRecordCodingRun?: (details: {
@@ -1051,7 +1054,7 @@ function cleanCompilerOutput(msg: string): string {
 // MAIN COMPONENT: CODING LAB VIEW
 // =========================================================================
 export const CodingLabView: React.FC<CodingLabViewProps> = ({
-  onNavigateToNote: _onNavigateToNote,
+  onNavigateToNote,
   onNavigateTab,
   onOpenVisualizer,
   onRecordCodingRun,
@@ -1078,9 +1081,10 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
   const [unlockedHintsCount, setUnlockedHintsCount] = useState<number>(0);
   const [showSolutionModal, setShowSolutionModal] = useState<boolean>(false);
 
-  // Active Problem Object
+  // Active Problem Object & Concept Mapping
   const currentProblem: PlacementProblem =
     getProblemById(selectedProblemId) || PLACEMENT_QUESTION_BANK[0];
+  const currentMapping = getProblemMapping(currentProblem.id);
 
   // Active Code in VS Code Editor
   const [code, setCode] = useState<string>(currentProblem.starterCode);
@@ -1734,6 +1738,90 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                   </div>
                 </div>
 
+                {/* Clickable Concept IDs */}
+                {currentMapping && (
+                  <div className="space-y-1.5">
+                    <span className="text-[10px] font-mono font-bold uppercase text-slate-400 block">
+                      Concepts (click to open note)
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {currentMapping.conceptIds.map((cid) => {
+                        const cInfo = getConceptInfo(cid);
+                        const cNotes = cInfo?.noteIds ?? [];
+                        const isProv = cInfo?.isProvisional;
+
+                        if (cNotes.length === 1) {
+                          const nid = cNotes[0];
+                          const note = getNoteById(nid);
+                          return (
+                            <button
+                              key={cid}
+                              type="button"
+                              onClick={() => onNavigateToNote?.(nid, cid)}
+                              title={`Open ${cid} in ${note?.title ?? nid}`}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border transition-colors cursor-pointer ${
+                                isProv
+                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                                  : 'bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900 border-emerald-200'
+                              }`}
+                            >
+                              <span>{cid}</span>
+                              {cInfo && <span className="font-sans font-medium text-slate-700">— {cInfo.name}</span>}
+                              <span className="px-1.5 py-0.5 rounded bg-white text-emerald-800 border border-emerald-200 text-[10px] inline-flex items-center gap-0.5">
+                                {nid}
+                                <ArrowUpRight className="w-2.5 h-2.5" />
+                              </span>
+                            </button>
+                          );
+                        }
+
+                        if (cNotes.length > 1) {
+                          return (
+                            <div
+                              key={cid}
+                              className={`inline-flex flex-wrap items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border ${
+                                isProv
+                                  ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                  : 'bg-emerald-50/70 text-emerald-900 border-emerald-200'
+                              }`}
+                            >
+                              <span>{cid}</span>
+                              {cInfo && <span className="font-sans font-medium text-slate-700">— {cInfo.name}</span>}
+                              <span className="inline-flex items-center gap-1 ml-0.5">
+                                {cNotes.map((nid) => {
+                                  const note = getNoteById(nid);
+                                  return (
+                                    <button
+                                      key={nid}
+                                      type="button"
+                                      onClick={() => onNavigateToNote?.(nid, cid)}
+                                      title={`Open ${cid} in ${note?.title ?? nid}`}
+                                      className="px-1.5 py-0.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] inline-flex items-center gap-0.5 cursor-pointer transition-colors"
+                                    >
+                                      {nid}
+                                      <ArrowUpRight className="w-2.5 h-2.5" />
+                                    </button>
+                                  );
+                                })}
+                              </span>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <span
+                            key={cid}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] border bg-slate-100 text-slate-500 border-slate-200"
+                          >
+                            <span className="font-bold text-slate-700">{cid}</span>
+                            {cInfo && <span className="font-sans">— {cInfo.name}</span>}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Real-World Engineering Scenario Callout */}
                 <div className="p-3.5 rounded-2xl bg-cyan-50/70 border border-cyan-200 text-cyan-950 space-y-1">
                   <div className="flex items-center gap-1.5 font-bold font-mono text-cyan-900 text-[11px] uppercase tracking-wider">
@@ -1838,6 +1926,60 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                     Try solving without hints first to build interview intuition. Reveal one hint at a time.
                   </p>
                 </div>
+
+                {currentMapping && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-mono font-bold uppercase text-slate-400 mr-1">
+                      Concepts:
+                    </span>
+                    {currentMapping.conceptIds.map((cid) => {
+                      const cInfo = getConceptInfo(cid);
+                      const cNotes = cInfo?.noteIds ?? [];
+                      if (cNotes.length === 1) {
+                        return (
+                          <button
+                            key={cid}
+                            type="button"
+                            onClick={() => onNavigateToNote?.(cNotes[0], cid)}
+                            className="px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono font-bold text-[10px] inline-flex items-center gap-0.5 cursor-pointer"
+                          >
+                            <span>{cid}</span>
+                            <span className="text-slate-500">· {cNotes[0]}</span>
+                            <ArrowUpRight className="w-2.5 h-2.5" />
+                          </button>
+                        );
+                      }
+                      if (cNotes.length > 1) {
+                        return (
+                          <span
+                            key={cid}
+                            className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold text-[10px] inline-flex items-center gap-1"
+                          >
+                            <span>{cid}</span>
+                            {cNotes.map((nid) => (
+                              <button
+                                key={nid}
+                                type="button"
+                                onClick={() => onNavigateToNote?.(nid, cid)}
+                                className="px-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[9px] cursor-pointer"
+                              >
+                                {nid}↗
+                              </button>
+                            ))}
+                          </span>
+                        );
+                      }
+                      return (
+                        <span
+                          key={cid}
+                          className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200 font-mono font-bold text-[10px]"
+                        >
+                          {cid}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
 
                 <div className="space-y-3">
                   {currentProblem.hints.map((h, i) => {

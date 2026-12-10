@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { LEARNING_NOTES } from '../data/learningNotes';
 import { LearningNote, ModuleId } from '../types';
 import {
@@ -19,26 +19,85 @@ import { loadTopicPracticeStore } from './TopicPracticeTest';
 
 interface LearningPathViewProps {
   initialNoteId?: string;
+  initialConceptId?: string | null;
+  noteNavNonce?: number;
   onStartEvaluation: (topicId: string, mode?: 'practice' | 'evaluation') => void;
   onNavigateTab?: (tab: any) => void;
+  onNoteCompleted?: (noteId: string) => void;
 }
 
 export const LearningPathView: React.FC<LearningPathViewProps> = ({
   initialNoteId = 'F01',
-  onStartEvaluation
+  initialConceptId = null,
+  noteNavNonce = 0,
+  onStartEvaluation,
+  onNoteCompleted
 }) => {
   // Navigation Mode: 'catalog' (all modules overview) or 'reader' (inside a single full note)
-  const [viewMode, setViewMode] = useState<'catalog' | 'reader'>('catalog');
+  const [viewMode, setViewMode] = useState<'catalog' | 'reader'>(
+    noteNavNonce > 0 ? 'reader' : 'catalog'
+  );
   const [selectedNoteId, setSelectedNoteId] = useState<string>(initialNoteId);
+  const [highlightedConceptId, setHighlightedConceptId] = useState<string | null>(
+    initialConceptId
+  );
   const [activeCategory, setActiveCategory] = useState<'all' | ModuleId>('all');
   const [bookmarkedNotes, setBookmarkedNotes] = useState<Record<string, boolean>>({});
-  const [completedNotes, setCompletedNotes] = useState<Record<string, boolean>>({ F01: true });
+  const [completedNotes, setCompletedNotes] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem('algopath_completed_notes_v1');
+      if (saved) return JSON.parse(saved);
+    } catch (_) {}
+    return {};
+  });
   const [purposeExpanded, setPurposeExpanded] = useState(false);
+
+  useEffect(() => {
+    if (noteNavNonce > 0) {
+      setSelectedNoteId(initialNoteId);
+      setHighlightedConceptId(initialConceptId);
+      setViewMode('reader');
+      setPurposeExpanded(false);
+    }
+  }, [initialNoteId, initialConceptId, noteNavNonce]);
 
   const normalizedSelectedId = selectedNoteId === 'D01-A01' ? 'A01' : selectedNoteId;
   const activeNoteIndex = LEARNING_NOTES.findIndex((n) => n.id === normalizedSelectedId);
   const activeNote: LearningNote =
     activeNoteIndex !== -1 ? LEARNING_NOTES[activeNoteIndex] : LEARNING_NOTES[0];
+
+  const targetSectionId = useMemo(() => {
+    if (!highlightedConceptId) return null;
+    const upper = highlightedConceptId.toUpperCase();
+    const byTitle = activeNote.sections.find((sec) =>
+      sec.title.toUpperCase().includes(upper)
+    );
+    if (byTitle) return byTitle.id;
+    const lowerSlug = highlightedConceptId.toLowerCase();
+    const byId = activeNote.sections.find((sec) =>
+      sec.id.toLowerCase().includes(lowerSlug)
+    );
+    if (byId) return byId.id;
+    const byContent = activeNote.sections.find((sec) =>
+      sec.content.toUpperCase().includes(upper)
+    );
+    return byContent ? byContent.id : null;
+  }, [activeNote, highlightedConceptId]);
+
+  useEffect(() => {
+    if (viewMode !== 'reader') return;
+    if (targetSectionId) {
+      const timer = window.setTimeout(() => {
+        const el = document.getElementById(`note-section-${targetSectionId}`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 120);
+      return () => window.clearTimeout(timer);
+    } else if (noteNavNonce > 0) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [viewMode, targetSectionId, noteNavNonce, activeNote.id]);
 
   const prevNote = activeNoteIndex > 0 ? LEARNING_NOTES[activeNoteIndex - 1] : null;
   const nextNote =
@@ -56,11 +115,22 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
   };
 
   const toggleComplete = (id: string) => {
-    setCompletedNotes((prev) => ({ ...prev, [id]: !prev[id] }));
+    const willBeDone = !completedNotes[id];
+    setCompletedNotes((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      try {
+        localStorage.setItem('algopath_completed_notes_v1', JSON.stringify(next));
+      } catch (_) {}
+      return next;
+    });
+    if (willBeDone) {
+      onNoteCompleted?.(id);
+    }
   };
 
   const handleOpenNote = (noteId: string) => {
     setSelectedNoteId(noteId);
+    setHighlightedConceptId(null);
     setViewMode('reader');
     setPurposeExpanded(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -459,16 +529,33 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
           </section>
 
           {/* Detailed Concept Sections */}
-          {activeNote.sections.map((sec, idx) => (
-            <section key={sec.id} className="space-y-4">
-              <h2 className="text-xl font-black text-slate-950 flex items-center gap-2.5">
-                <span className="w-8 h-8 rounded-xl bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs flex items-center justify-center font-mono font-black">
-                  {idx + 4}
-                </span>
-                <span>{sec.title}</span>
-              </h2>
+          {activeNote.sections.map((sec, idx) => {
+            const isTargetConcept = targetSectionId === sec.id && Boolean(highlightedConceptId);
+            return (
+              <section
+                key={sec.id}
+                id={`note-section-${sec.id}`}
+                className={`space-y-4 scroll-mt-6 rounded-3xl transition-all ${
+                  isTargetConcept
+                    ? 'ring-2 ring-emerald-500 ring-offset-4 ring-offset-[#F8FAFC] p-2 -m-2 bg-emerald-50/40'
+                    : ''
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h2 className="text-xl font-black text-slate-950 flex items-center gap-2.5">
+                    <span className="w-8 h-8 rounded-xl bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs flex items-center justify-center font-mono font-black">
+                      {idx + 4}
+                    </span>
+                    <span>{sec.title}</span>
+                  </h2>
+                  {isTargetConcept && (
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-mono font-bold">
+                      Mapped Concept: {highlightedConceptId}
+                    </span>
+                  )}
+                </div>
 
-              <div className="bg-white p-6 sm:p-8 rounded-3xl border-2 border-slate-200 shadow-sm space-y-6">
+                <div className="bg-white p-6 sm:p-8 rounded-3xl border-2 border-slate-200 shadow-sm space-y-6">
                 <p className="text-xs sm:text-sm text-slate-800 font-semibold leading-relaxed whitespace-pre-line">
                   {sec.content}
                 </p>
@@ -590,7 +677,8 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                 )}
               </div>
             </section>
-          ))}
+            );
+          })}
 
           {/* Common Mistakes Section */}
           {activeNote.commonMistakes && activeNote.commonMistakes.length > 0 && (

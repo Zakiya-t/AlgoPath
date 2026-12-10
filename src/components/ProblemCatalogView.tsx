@@ -7,21 +7,29 @@ import {
   Shuffle,
   Terminal,
   Sparkles,
+  ArrowUpRight,
   X
 } from 'lucide-react';
 import {
   PLACEMENT_QUESTION_BANK,
   PlacementProblem
 } from '../data/placementQuestionBank';
+import {
+  getProblemMapping,
+  getConceptInfo
+} from '../data/problemConceptMapping';
+import { getNoteById } from '../data/learningNotes';
 import { NavigationTab } from '../types';
 
 interface ProblemCatalogViewProps {
   onSelectProblem: (problemId: string) => void;
+  onNavigateToNote?: (noteId: string, conceptId?: string) => void;
   onNavigateTab: (tab: NavigationTab) => void;
 }
 
 export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
   onSelectProblem,
+  onNavigateToNote,
   onNavigateTab
 }) => {
   // Search & Filter State
@@ -86,7 +94,9 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
   // Filter Problems
   const filteredProblems = useMemo(() => {
     return PLACEMENT_QUESTION_BANK.filter((p) => {
-      // Search matching (Title, ID, Scenario, Companies, Pattern)
+      const mapping = getProblemMapping(p.id);
+
+      // Search matching (Title, ID, Scenario, Companies, Pattern, Concept IDs, Concept Names, Note IDs)
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
         const matchesTitle = p.title.toLowerCase().includes(query);
@@ -94,7 +104,32 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
         const matchesPattern = p.pattern.toLowerCase().includes(query);
         const matchesScenario = p.scenario.toLowerCase().includes(query);
         const matchesCompany = p.companies.some((c) => c.toLowerCase().includes(query));
-        if (!matchesTitle && !matchesId && !matchesPattern && !matchesScenario && !matchesCompany) {
+        const matchesConcept =
+          mapping?.conceptIds.some((cid) => {
+            const cInfo = getConceptInfo(cid);
+            return (
+              cid.toLowerCase().includes(query) ||
+              (cInfo?.name.toLowerCase().includes(query) ?? false)
+            );
+          }) ?? false;
+        const matchesNote =
+          mapping?.noteIds.some((nid) => {
+            const note = getNoteById(nid);
+            return (
+              nid.toLowerCase().includes(query) ||
+              (note?.title.toLowerCase().includes(query) ?? false)
+            );
+          }) ?? false;
+
+        if (
+          !matchesTitle &&
+          !matchesId &&
+          !matchesPattern &&
+          !matchesScenario &&
+          !matchesCompany &&
+          !matchesConcept &&
+          !matchesNote
+        ) {
           return false;
         }
       }
@@ -124,7 +159,14 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
 
       return true;
     });
-  }, [searchQuery, selectedTopic, selectedDifficulty, selectedStatus, selectedCompany, solvedProblemIds]);
+  }, [
+    searchQuery,
+    selectedTopic,
+    selectedDifficulty,
+    selectedStatus,
+    selectedCompany,
+    solvedProblemIds
+  ]);
 
   // Pick Random Unsolved Problem
   const handlePickRandom = () => {
@@ -137,7 +179,7 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
   };
 
   return (
-    <div className="min-h-full bg-[#0a0a0c] text-slate-100 font-sans p-4 sm:p-6 lg:p-8 space-y-6">
+    <div className="min-h-[calc(100vh-4rem)] shrink-0 w-full bg-[#0a0a0c] text-slate-100 font-sans p-4 sm:p-6 lg:p-8 space-y-6">
       
       {/* ===================================================================
           1. HEADER BANNER: LEETCODE / CODEFORCES PROBLEMSET HERO
@@ -307,19 +349,19 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
       <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-wrap items-center justify-between gap-3 font-mono text-xs">
         
         {/* Search Input */}
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+        <div className="relative flex-1 min-w-[280px]">
+          <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-2.5" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by title, ID (ARR-001), pattern, company (Amazon)..."
-            className="w-full pl-10 pr-4 py-2 bg-slate-950 rounded-xl border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+            placeholder="Search by title, ID (ARR-001), concept (AR-C20), pattern, company..."
+            className="w-full pl-10 pr-8 py-2 bg-slate-950 rounded-xl border border-slate-800 text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
           />
           {searchQuery && (
             <button
               onClick={() => setSearchQuery('')}
-              className="absolute right-3 top-3 text-slate-500 hover:text-slate-300"
+              className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -398,9 +440,8 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
             <thead>
               <tr className="border-b border-slate-800 bg-slate-950/80 text-[11px] text-slate-400 uppercase tracking-wider select-none">
                 <th className="py-3.5 px-4 w-12 text-center">Status</th>
-                <th className="py-3.5 px-4">Problem</th>
-                <th className="py-3.5 px-4 hidden md:table-cell">Pattern</th>
-                <th className="py-3.5 px-4 hidden lg:table-cell">Target</th>
+                <th className="py-3.5 px-4">Problem &amp; Pattern</th>
+                <th className="py-3.5 px-4 hidden md:table-cell">Concepts</th>
                 <th className="py-3.5 px-4 hidden sm:table-cell">Companies</th>
                 <th className="py-3.5 px-4 text-center">Difficulty</th>
                 <th className="py-3.5 px-4 w-28 text-center">Action</th>
@@ -409,14 +450,17 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
             <tbody className="divide-y divide-slate-800/60">
               {filteredProblems.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-500 font-mono">
+                  <td colSpan={6} className="py-12 text-center text-slate-500 font-mono">
                     <p className="text-sm font-bold">No questions found matching your filter criteria.</p>
-                    <p className="text-xs text-slate-600 mt-1">Try clearing filters or searching for another topic.</p>
+                    <p className="text-xs text-slate-600 mt-1">Try clearing filters or searching for another topic, concept, or note ID.</p>
                   </td>
                 </tr>
               ) : (
                 filteredProblems.map((prob) => {
                   const isSolved = solvedProblemIds.includes(prob.id);
+                  const mapping = getProblemMapping(prob.id);
+                  const visibleConcepts = mapping?.conceptIds.slice(0, 2) ?? [];
+                  const extraConceptsCount = (mapping?.conceptIds.length ?? 0) - visibleConcepts.length;
 
                   return (
                     <tr
@@ -425,7 +469,7 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
                       className="hover:bg-slate-800/40 transition-colors group cursor-pointer"
                     >
                       {/* Status Icon */}
-                      <td className="py-3.5 px-4 text-center">
+                      <td className="py-3.5 px-4 text-center align-middle">
                         {isSolved ? (
                           <CheckCircle2 className="w-4 h-4 text-emerald-400 mx-auto" />
                         ) : (
@@ -433,48 +477,121 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
                         )}
                       </td>
 
-                      {/* Problem Title & ID & Context */}
-                      <td className="py-3.5 px-4 space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[10px] text-cyan-400 font-bold bg-cyan-950/80 px-1.5 py-0.5 rounded border border-cyan-800/60">
+                      {/* Problem Title & ID & Pattern */}
+                      <td className="py-3.5 px-4 space-y-1 align-middle max-w-[380px]">
+                        <div className="flex items-start gap-2">
+                          <span className="shrink-0 mt-0.5 text-[10px] text-cyan-400 font-bold bg-cyan-950/80 px-1.5 py-0.5 rounded border border-cyan-800/60">
                             {prob.id}
                           </span>
-                          <span className="font-bold text-slate-100 group-hover:text-cyan-400 transition-colors">
+                          <span className="font-bold text-slate-100 group-hover:text-cyan-400 transition-colors leading-snug">
                             {prob.title}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-500 line-clamp-1">
-                          {prob.scenario.replace(/### Real-World Placement Scenario\n/, '')}
-                        </p>
+                        <div className="flex items-center gap-2 text-[11px] text-slate-500 truncate">
+                          <span className="text-slate-300 font-semibold truncate">{prob.pattern}</span>
+                          <span className="text-slate-700 shrink-0">•</span>
+                          <span className="text-emerald-400/90 shrink-0">{prob.timeComplexity}</span>
+                          <span className="text-slate-700 shrink-0">•</span>
+                          <span className="text-cyan-400/90 shrink-0">{prob.spaceComplexity}</span>
+                        </div>
                       </td>
 
-                      {/* Pattern & Subtopic */}
-                      <td className="py-3.5 px-4 hidden md:table-cell">
-                        <span className="px-2.5 py-1 rounded-lg bg-slate-800/80 text-slate-300 text-[11px] border border-slate-700/60">
-                          {prob.pattern}
-                        </span>
-                      </td>
+                      {/* Clickable Concept IDs */}
+                      <td className="py-3.5 px-4 hidden md:table-cell align-middle" onClick={(e) => e.stopPropagation()}>
+                        {mapping ? (
+                          <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                            {visibleConcepts.map((cid) => {
+                              const cInfo = getConceptInfo(cid);
+                              const cNotes = cInfo?.noteIds ?? [];
+                              const isProv = cInfo?.isProvisional;
 
-                      {/* Target Complexity */}
-                      <td className="py-3.5 px-4 hidden lg:table-cell text-slate-400 text-[11px]">
-                        <span className="text-emerald-400 font-bold">{prob.timeComplexity}</span>
-                        <span className="text-slate-600 mx-1">•</span>
-                        <span className="text-cyan-400">{prob.spaceComplexity}</span>
+                              if (cNotes.length === 1) {
+                                const nid = cNotes[0];
+                                return (
+                                  <button
+                                    key={cid}
+                                    type="button"
+                                    onClick={() => onNavigateToNote?.(nid, cid)}
+                                    title={`${cid}: ${cInfo?.name ?? ''} — Open in ${nid}`}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors cursor-pointer shrink-0 ${
+                                      isProv
+                                        ? 'bg-amber-950/40 hover:bg-amber-900/60 text-amber-300 border-amber-800/60'
+                                        : 'bg-zinc-900 hover:bg-emerald-950/70 text-emerald-300 border-zinc-700 hover:border-emerald-700'
+                                    }`}
+                                  >
+                                    <span>{cid}</span>
+                                    <span className="text-[9px] text-zinc-400">{nid}</span>
+                                    <ArrowUpRight className="w-2.5 h-2.5 opacity-75" />
+                                  </button>
+                                );
+                              }
+
+                              if (cNotes.length > 1) {
+                                return (
+                                  <span
+                                    key={cid}
+                                    title={`${cid}: ${cInfo?.name ?? ''} (Present in ${cNotes.join(' & ')})`}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border shrink-0 ${
+                                      isProv
+                                        ? 'bg-amber-950/30 text-amber-300 border-amber-800/60'
+                                        : 'bg-zinc-900 text-zinc-200 border-zinc-700'
+                                    }`}
+                                  >
+                                    <span className={isProv ? 'text-amber-300' : 'text-emerald-300'}>{cid}</span>
+                                    {cNotes.map((nid) => (
+                                      <button
+                                        key={nid}
+                                        type="button"
+                                        onClick={() => onNavigateToNote?.(nid, cid)}
+                                        title={`Open ${cid} in ${nid}`}
+                                        className="px-1 rounded bg-zinc-800 hover:bg-emerald-700 text-zinc-200 hover:text-white text-[9px] cursor-pointer transition-colors"
+                                      >
+                                        {nid}↗
+                                      </button>
+                                    ))}
+                                  </span>
+                                );
+                              }
+
+                              return (
+                                <span
+                                  key={cid}
+                                  title={`${cid}: ${cInfo?.name ?? ''} (Notes coming soon)`}
+                                  className="px-2 py-0.5 rounded-md text-[10px] font-bold border bg-zinc-900 text-zinc-400 border-zinc-800 shrink-0"
+                                >
+                                  {cid}
+                                </span>
+                              );
+                            })}
+                            {extraConceptsCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewProblem(prob)}
+                                title={mapping.conceptIds.map((id) => getConceptInfo(id)?.name || id).join(', ')}
+                                className="text-[10px] text-slate-400 hover:text-white bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800 cursor-pointer shrink-0"
+                              >
+                                +{extraConceptsCount}
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-slate-600 text-[10px]">—</span>
+                        )}
                       </td>
 
                       {/* Companies */}
-                      <td className="py-3.5 px-4 hidden sm:table-cell">
-                        <div className="flex flex-wrap gap-1 max-w-xs">
+                      <td className="py-3.5 px-4 hidden sm:table-cell align-middle">
+                        <div className="flex flex-nowrap items-center gap-1 whitespace-nowrap">
                           {prob.companies.slice(0, 2).map((comp, cIdx) => (
                             <span
                               key={cIdx}
-                              className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700/50"
+                              className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700/50 shrink-0"
                             >
                               {comp}
                             </span>
                           ))}
                           {prob.companies.length > 2 && (
-                            <span className="text-[10px] text-slate-500 self-center">
+                            <span className="text-[10px] text-slate-500 shrink-0">
                               +{prob.companies.length - 2}
                             </span>
                           )}
@@ -528,107 +645,206 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
       {/* ===================================================================
           6. QUICK PREVIEW MODAL (WHEN A STUDENT CLICKS A ROW)
           =================================================================== */}
-      {previewProblem && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
-          <div className="bg-[#18181b] rounded-3xl border border-slate-800 shadow-2xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden text-slate-100 font-mono">
-            {/* Modal Header */}
-            <div className="p-5 border-b border-slate-800 flex items-center justify-between bg-slate-900/60">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs px-2 py-0.5 rounded bg-cyan-950 text-cyan-400 border border-cyan-800 font-bold">
-                    {previewProblem.id}
+      {previewProblem && (() => {
+        const previewMapping = getProblemMapping(previewProblem.id);
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+            <div className="bg-[#18181b] rounded-3xl border border-slate-800 shadow-2xl max-w-3xl w-full max-h-[88vh] flex flex-col overflow-hidden text-slate-100 font-mono">
+              {/* Modal Header */}
+              <div className="p-5 border-b border-slate-800 flex items-center justify-between bg-slate-900/60">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs px-2 py-0.5 rounded bg-cyan-950 text-cyan-400 border border-cyan-800 font-bold">
+                      {previewProblem.id}
+                    </span>
+                    <h3 className="text-base font-black text-white">
+                      {previewProblem.title}
+                    </h3>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs text-slate-400 flex-wrap">
+                    <span>{previewProblem.topic}</span>
+                    <span>•</span>
+                    <span>{previewProblem.pattern}</span>
+                    <span>•</span>
+                    <span className={
+                      previewProblem.difficulty === 'Beginner' ? 'text-emerald-400' :
+                      previewProblem.difficulty === 'Intermediate' ? 'text-amber-400' : 'text-rose-400'
+                    }>
+                      {previewProblem.difficulty}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => setPreviewProblem(null)}
+                  className="p-1.5 rounded-xl hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Modal Content */}
+              <div className="p-6 overflow-y-auto space-y-4 text-xs">
+                {/* Clean Clickable Concept ID Mapping */}
+                {previewMapping && (
+                  <div className="space-y-2">
+                    <span className="text-[10px] text-zinc-400 uppercase font-bold block">
+                      Concepts ({previewMapping.conceptIds.length}) — Click to jump to concept note
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {previewMapping.conceptIds.map((cid) => {
+                        const cInfo = getConceptInfo(cid);
+                        const cNotes = cInfo?.noteIds ?? [];
+                        const isProv = cInfo?.isProvisional;
+
+                        if (cNotes.length === 1) {
+                          const nid = cNotes[0];
+                          const note = getNoteById(nid);
+                          return (
+                            <button
+                              key={cid}
+                              type="button"
+                              onClick={() => {
+                                setPreviewProblem(null);
+                                onNavigateToNote?.(nid, cid);
+                              }}
+                              title={`Open ${cid} in ${note?.title ?? nid}`}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] border transition-colors cursor-pointer ${
+                                isProv
+                                  ? 'bg-amber-950/30 hover:bg-amber-950/60 text-amber-200 border-amber-800/60'
+                                  : 'bg-zinc-900 hover:bg-emerald-950/60 text-zinc-200 border-zinc-700/80 hover:border-emerald-700'
+                              }`}
+                            >
+                              <span className={isProv ? 'text-amber-400 font-bold' : 'text-emerald-400 font-bold'}>
+                                {cid}
+                              </span>
+                              {cInfo && <span>— {cInfo.name}</span>}
+                              <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-emerald-300 text-[10px] font-bold inline-flex items-center gap-0.5">
+                                {nid}
+                                <ArrowUpRight className="w-3 h-3" />
+                              </span>
+                            </button>
+                          );
+                        }
+
+                        if (cNotes.length > 1) {
+                          return (
+                            <div
+                              key={cid}
+                              className={`inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] border ${
+                                isProv
+                                  ? 'bg-amber-950/30 text-amber-200 border-amber-800/60'
+                                  : 'bg-zinc-900 text-zinc-200 border-zinc-700/80'
+                              }`}
+                            >
+                              <span className={isProv ? 'text-amber-400 font-bold' : 'text-emerald-400 font-bold'}>
+                                {cid}
+                              </span>
+                              {cInfo && <span>— {cInfo.name}</span>}
+                              <div className="inline-flex items-center gap-1 ml-0.5">
+                                {cNotes.map((nid) => {
+                                  const note = getNoteById(nid);
+                                  return (
+                                    <button
+                                      key={nid}
+                                      type="button"
+                                      onClick={() => {
+                                        setPreviewProblem(null);
+                                        onNavigateToNote?.(nid, cid);
+                                      }}
+                                      title={`Open ${cid} in ${note?.title ?? nid}`}
+                                      className="px-1.5 py-0.5 rounded bg-emerald-950/80 hover:bg-emerald-700 text-emerald-300 hover:text-white border border-emerald-800/70 text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer transition-colors"
+                                    >
+                                      {nid}
+                                      <ArrowUpRight className="w-3 h-3" />
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <span
+                            key={cid}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] border bg-zinc-900/70 text-zinc-400 border-zinc-800"
+                          >
+                            <span className="font-bold text-zinc-300">{cid}</span>
+                            {cInfo && <span>— {cInfo.name}</span>}
+                            <span className="text-[10px] text-zinc-500">(Notes soon)</span>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Placement Scenario */}
+                <div className="p-4 rounded-2xl bg-cyan-950/20 border border-cyan-900/40 text-cyan-200 space-y-1.5 leading-relaxed">
+                  <span className="font-bold text-cyan-400 block uppercase text-[10px]">
+                    Real-World Engineering Scenario
                   </span>
-                  <h3 className="text-base font-black text-white">
-                    {previewProblem.title}
-                  </h3>
+                  <p className="whitespace-pre-line text-slate-300">
+                    {previewProblem.scenario.replace(/### Real-World Placement Scenario\n/, '')}
+                  </p>
                 </div>
-                <div className="flex items-center gap-2 text-xs text-slate-400">
-                  <span>{previewProblem.topic}</span>
-                  <span>•</span>
-                  <span>{previewProblem.pattern}</span>
-                  <span>•</span>
-                  <span className={
-                    previewProblem.difficulty === 'Beginner' ? 'text-emerald-400' :
-                    previewProblem.difficulty === 'Intermediate' ? 'text-amber-400' : 'text-rose-400'
-                  }>
-                    {previewProblem.difficulty}
+
+                {/* Problem Statement */}
+                <div className="space-y-1.5">
+                  <span className="font-bold text-slate-400 uppercase text-[10px]">
+                    Problem Statement
                   </span>
-                </div>
-              </div>
-
-              <button
-                onClick={() => setPreviewProblem(null)}
-                className="p-1.5 rounded-xl hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Content */}
-            <div className="p-6 overflow-y-auto space-y-4 text-xs">
-              {/* Placement Scenario */}
-              <div className="p-4 rounded-2xl bg-cyan-950/20 border border-cyan-900/40 text-cyan-200 space-y-1.5 leading-relaxed">
-                <span className="font-bold text-cyan-400 block uppercase text-[10px]">
-                  Real-World Engineering Scenario
-                </span>
-                <p className="whitespace-pre-line text-slate-300">
-                  {previewProblem.scenario.replace(/### Real-World Placement Scenario\n/, '')}
-                </p>
-              </div>
-
-              {/* Problem Statement */}
-              <div className="space-y-1.5">
-                <span className="font-bold text-slate-400 uppercase text-[10px]">
-                  Problem Statement
-                </span>
-                <p className="text-slate-200 leading-relaxed whitespace-pre-line bg-slate-900 p-3.5 rounded-xl border border-slate-800">
-                  {previewProblem.problemStatement}
-                </p>
-              </div>
-
-              {/* Target Complexity & Constraints */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div className="p-3 bg-slate-900 rounded-xl border border-slate-800 space-y-1">
-                  <span className="text-[10px] text-slate-400 uppercase font-bold">Constraints</span>
-                  <ul className="list-disc list-inside space-y-0.5 text-slate-300 text-[11px]">
-                    {previewProblem.constraints.map((c, i) => (
-                      <li key={i}>{c}</li>
-                    ))}
-                  </ul>
+                  <p className="text-slate-200 leading-relaxed whitespace-pre-line bg-slate-900 p-3.5 rounded-xl border border-slate-800">
+                    {previewProblem.problemStatement}
+                  </p>
                 </div>
 
-                <div className="p-3 bg-slate-900 rounded-xl border border-slate-800 space-y-1">
-                  <span className="text-[10px] text-slate-400 uppercase font-bold">Companies Hiring</span>
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {previewProblem.companies.map((c, i) => (
-                      <span key={i} className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 text-[11px]">
-                        {c}
-                      </span>
-                    ))}
+                {/* Target Complexity & Constraints */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="p-3 bg-slate-900 rounded-xl border border-slate-800 space-y-1">
+                    <span className="text-[10px] text-slate-400 uppercase font-bold">Constraints</span>
+                    <ul className="list-disc list-inside space-y-0.5 text-slate-300 text-[11px]">
+                      {previewProblem.constraints.map((c, i) => (
+                        <li key={i}>{c}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="p-3 bg-slate-900 rounded-xl border border-slate-800 space-y-1">
+                    <span className="text-[10px] text-slate-400 uppercase font-bold">Companies Hiring</span>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {previewProblem.companies.map((c, i) => (
+                        <span key={i} className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 text-[11px]">
+                          {c}
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
 
-            {/* Modal Footer */}
-            <div className="p-4 bg-slate-900 border-t border-slate-800 flex items-center justify-between">
-              <span className="text-slate-500 text-xs">
-                Target: {previewProblem.timeComplexity} Time • {previewProblem.spaceComplexity} Space
-              </span>
-              <button
-                onClick={() => {
-                  onSelectProblem(previewProblem.id);
-                  setPreviewProblem(null);
-                }}
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md shadow-emerald-950 transition-all cursor-pointer"
-              >
-                <span>Launch in C++ Coding Lab</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
+              {/* Modal Footer */}
+              <div className="p-4 bg-slate-900 border-t border-slate-800 flex items-center justify-between">
+                <span className="text-slate-500 text-xs">
+                  Target: {previewProblem.timeComplexity} Time • {previewProblem.spaceComplexity} Space
+                </span>
+                <button
+                  onClick={() => {
+                    onSelectProblem(previewProblem.id);
+                    setPreviewProblem(null);
+                  }}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-md shadow-emerald-950 transition-all cursor-pointer"
+                >
+                  <span>Launch in C++ Coding Lab</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
     </div>
   );
