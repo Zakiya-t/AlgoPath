@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   Play,
-  Cpu,
   FileCode2,
   CheckCircle2,
   AlertCircle,
@@ -19,16 +18,33 @@ import {
   Terminal,
   CheckSquare,
   Eye,
-  ArrowUpRight
+  ArrowUpRight,
+  Clock,
+  Copy,
+  Cpu,
+  HardDrive
 } from 'lucide-react';
 import { NavigationTab } from '../types';
 import {
-  PLACEMENT_QUESTION_BANK,
+  saveSolvedProblemIds,
+  loadSolvedProblemIds
+} from '../services/userStorage';
+import { PLACEMENT_QUESTION_BANK,
   PlacementProblem,
   ProblemTopic,
   DifficultyLevel,
   getProblemById
 } from '../data/placementQuestionBank';
+import {
+  fetchPublishedProblems,
+  fetchProblemSubmissions,
+  fetchSolvedProblemSolution,
+  invokeServerJudgeRun,
+  invokeServerJudgeSubmission,
+  recordCodingSubmissionInDB,
+  CodingSubmissionRow
+} from '../services/questionBankService';
+import { analyzeCppComplexity, CppComplexityReport } from '../utils/cppComplexityAnalyzer';
 import { getProblemMapping, getConceptInfo } from '../data/problemConceptMapping';
 import { getNoteById } from '../data/learningNotes';
 import { PythonTutorVisualizer } from './PythonTutorVisualizer';
@@ -99,11 +115,10 @@ export const STARTER_TEMPLATES: CodeTemplate[] = [
 using namespace std;
 
 int main() {
-    // Write ANY arbitrary C++ code here.
-    // Compiled directly by native GCC (g++ -std=c++20 -O2).
+    // Write ANY arbitrary C++17 code here.
     
     int x = 42;
-    cout << "Hello from C++20! Value: " << x << endl;
+    cout << "Hello from C++17! Value: " << x << endl;
 
     return 0;
 }`
@@ -908,7 +923,7 @@ export function generateTraceForCpp(rawCode: string): TraceStep[] {
           variables: [{ name: 'return', type: 'int', value: 0 }]
         }
       ],
-      explanation: 'Code compiled and executed through Native Host g++ 16.1.0 engine.',
+      explanation: 'Code compiled and executed with C++17.',
       structureType: 'basic'
     });
   }
@@ -1061,9 +1076,32 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
   initialProblemId
 }) => {
   // 60-Question Placement Bank State
+  const [problemsCatalog, setProblemsCatalog] = useState<PlacementProblem[]>(PLACEMENT_QUESTION_BANK);
+  const [submissionsHistory, setSubmissionsHistory] = useState<CodingSubmissionRow[]>([]);
+  const [loadingSubmissions, setLoadingSubmissions] = useState<boolean>(false);
+  const [unlockedSolution, setUnlockedSolution] = useState<{
+    referenceCode: string;
+    timeComplexity: string;
+    spaceComplexity: string;
+  } | null>(null);
+
   const [selectedProblemId, setSelectedProblemId] = useState<string>(
     initialProblemId || PLACEMENT_QUESTION_BANK[0].id
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchPublishedProblems()
+      .then((res) => {
+        if (!cancelled && res.problems.length > 0) {
+          setProblemsCatalog(res.problems);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Sync when initialProblemId prop changes from problemset
   useEffect(() => {
@@ -1083,14 +1121,38 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
 
   // Active Problem Object & Concept Mapping
   const currentProblem: PlacementProblem =
-    getProblemById(selectedProblemId) || PLACEMENT_QUESTION_BANK[0];
+    problemsCatalog.find((p) => p.id === selectedProblemId) ||
+    getProblemById(selectedProblemId) ||
+    problemsCatalog[0];
   const currentMapping = getProblemMapping(currentProblem.id);
+
+  // Load real Supabase submission history + solved editorial when active problem changes
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingSubmissions(true);
+    Promise.all([
+      fetchProblemSubmissions(currentProblem.id),
+      fetchSolvedProblemSolution(currentProblem.id)
+    ])
+      .then(([subs, sol]) => {
+        if (cancelled) return;
+        setSubmissionsHistory(subs);
+        setUnlockedSolution(sol);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingSubmissions(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentProblem.id]);
 
   // Active Code in VS Code Editor
   const [code, setCode] = useState<string>(currentProblem.starterCode);
 
-  // Console Tab ('testcase' | 'result' | 'trace')
-  const [consoleTab, setConsoleTab] = useState<'testcase' | 'result' | 'trace'>('testcase');
+  // Console Tab ('testcase' | 'result' | 'trace' | 'submissions')
+  const [consoleTab, setConsoleTab] = useState<'testcase' | 'result' | 'trace' | 'submissions'>('testcase');
   const [isRawInputMode, setIsRawInputMode] = useState<boolean>(false);
 
   // User-Editable Test Cases (Public benchmark cases by default + custom user-added cases)
@@ -1125,6 +1187,8 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
     status: 'accepted' | 'wrong_answer' | 'runtime_error' | 'time_limit_exceeded';
     runtimeMs: number;
     isPublic: boolean;
+    isCustom?: boolean;
+    expectedOutputEvaluated?: boolean;
     isEdgeCase?: boolean;
     explanation?: string;
   }
@@ -1139,6 +1203,9 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
     totalCases: number;
     cases: CaseExecutionResult[];
     selectedResultCaseIdx: number;
+    submittedCode?: string;
+    submittedAt?: string;
+    complexity?: CppComplexityReport;
     customOutput?: {
       stdin: string;
       stdout: string;
@@ -1160,6 +1227,8 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
 
   const [execResult, setExecResult] = useState<ExecutionResultState | null>(null);
   const [isExecuting, setIsExecuting] = useState<boolean>(false);
+  const [copiedSubmittedCode, setCopiedSubmittedCode] = useState<boolean>(false);
+  const [expandedSubmissionId, setExpandedSubmissionId] = useState<string | null>(null);
 
   // Compiler Diagnostics & Error State
   const [diagnostic, setDiagnostic] = useState<CompilerDiagnostic | null>(null);
@@ -1188,7 +1257,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
 
   // Change Active Problem
   const handleSelectProblem = (probId: string) => {
-    const prob = getProblemById(probId);
+    const prob = problemsCatalog.find((p) => p.id === probId) || getProblemById(probId);
     if (prob) {
       setSelectedProblemId(probId);
       setCode(prob.starterCode);
@@ -1243,6 +1312,13 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
   const handleUpdateTestCaseInput = (idx: number, newInput: string) => {
     setUserTestCases((prev) =>
       prev.map((c, i) => (i === idx ? { ...c, input: newInput } : c))
+    );
+  };
+
+  // Update optional expected output for a custom test case
+  const handleUpdateTestCaseExpectedOutput = (idx: number, newExpected: string) => {
+    setUserTestCases((prev) =>
+      prev.map((c, i) => (i === idx ? { ...c, expectedOutput: newExpected } : c))
     );
   };
 
@@ -1303,21 +1379,42 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
     }
 
     try {
-      const response = await fetch('/api/compile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          code,
-          referenceCode: currentProblem.referenceSolution,
-          testCases: userTestCases.map((tc) => ({
-            input: tc.input,
-            expectedOutput: tc.expectedOutput || ''
-          }))
-        })
-      });
+      // 1. Prefer server-side Edge Function (`mode: 'run'`) so custom test cases compute Expected Output securely
+      let data = await invokeServerJudgeRun(
+        currentProblem.id,
+        code,
+        userTestCases.map((tc) => ({
+          input: tc.input,
+          expectedOutput: tc.expectedOutput || '',
+          isCustom: tc.isCustom
+        }))
+      );
 
-      if (response.ok) {
-        const data = await response.json();
+      // 2. Fall back to local Vite/compiler API endpoint in development
+      if (!data) {
+        const compilerEndpoint = (import.meta as any).env?.VITE_COMPILER_API_URL || '/api/compile';
+        const localDevRefCode =
+          !(import.meta as any).env?.VITE_COMPILER_API_URL
+            ? currentProblem.referenceSolution || getProblemById(currentProblem.id)?.referenceSolution
+            : undefined;
+        const response = await fetch(compilerEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            code,
+            ...(localDevRefCode ? { referenceCode: localDevRefCode } : {}),
+            testCases: userTestCases.map((tc) => ({
+              input: tc.input,
+              expectedOutput: tc.expectedOutput || ''
+            }))
+          })
+        });
+        if (response.ok) {
+          data = await response.json();
+        }
+      }
+
+      if (data) {
         if (!data.success && data.status === 'compilation_error') {
           const cleanDump = cleanCompilerOutput(data.compilerError || '');
           const errDiag: CompilerDiagnostic = {
@@ -1327,7 +1424,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
             errorType: 'Compilation Error',
             message: cleanDump.split('\n')[0] || 'Compilation failed',
             compilerDump: cleanDump,
-            doubtTraceTip: 'DoubtTrace: Fix the compilation error identified by GCC above before running.'
+            doubtTraceTip: 'DoubtTrace: Fix the compilation error identified during C++17 compilation before running.'
           };
           setDiagnostic(errDiag);
           setExecResult({
@@ -1345,7 +1442,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
               column: data.column || 1,
               message: cleanDump.split('\n')[0] || 'Compilation failed',
               rawDump: cleanDump,
-              doubtTraceTip: 'DoubtTrace: Fix the compilation error identified by GCC above before running.'
+              doubtTraceTip: 'DoubtTrace: Fix the compilation error identified during C++17 compilation before running.'
             }
           });
           setIsExecuting(false);
@@ -1355,16 +1452,22 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
         if (Array.isArray(data.results)) {
           const casesResult: CaseExecutionResult[] = data.results.map((res: any, idx: number) => {
             const tc = userTestCases[idx];
+            const resolvedExpected = res.expectedOutput || tc?.expectedOutput || '';
             return {
-              input: tc.input,
-              expectedOutput: res.expectedOutput || tc.expectedOutput || '',
+              input: tc?.input ?? res.input ?? '',
+              expectedOutput: resolvedExpected,
               actualOutput: res.actualOutput || '<no stdout produced>',
-              passed: res.passed,
-              status: res.status,
+              passed: Boolean(res.passed),
+              status: res.status || (res.passed ? 'accepted' : 'wrong_answer'),
               runtimeMs: res.executionTimeMs || 1.0,
               isPublic: true,
+              isCustom: Boolean(tc?.isCustom),
+              expectedOutputEvaluated:
+                typeof res.expectedOutputEvaluated === 'boolean'
+                  ? res.expectedOutputEvaluated
+                  : Boolean(resolvedExpected),
               isEdgeCase: false,
-              explanation: tc.isCustom ? 'Custom testcase evaluated dynamically against reference solution' : undefined
+              explanation: tc?.isCustom ? 'Custom testcase evaluated against C++17 reference solution' : undefined
             };
           });
 
@@ -1372,17 +1475,37 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
           const allPassed = totalPassed === casesResult.length;
           const totalRuntime = casesResult.reduce((acc, c) => acc + c.runtimeMs, 0);
           const firstFailIdx = casesResult.findIndex((c) => !c.passed);
+          const firstFailStatus = firstFailIdx >= 0 ? casesResult[firstFailIdx].status : 'accepted';
+
+          let resultType: ExecutionResultState['type'] = 'accepted';
+          let statusText = 'Accepted';
+          if (!allPassed) {
+            if (firstFailStatus === 'time_limit_exceeded') {
+              resultType = 'time_limit_exceeded';
+              statusText = 'Time Limit Exceeded';
+            } else if (firstFailStatus === 'runtime_error') {
+              resultType = 'runtime_error';
+              statusText = 'Runtime Error';
+            } else {
+              resultType = 'wrong_answer';
+              statusText = 'Wrong Answer';
+            }
+          }
 
           setExecResult({
-            type: allPassed ? 'accepted' : 'wrong_answer',
-            statusText: allPassed ? 'Accepted' : 'Wrong Answer',
+            type: resultType,
+            statusText,
             isSubmission: false,
             runtimeMs: Math.round(totalRuntime * 10) / 10,
             compilationTimeMs: data.compilationTimeMs,
             totalPassed,
             totalCases: casesResult.length,
             cases: casesResult,
-            selectedResultCaseIdx: firstFailIdx >= 0 ? firstFailIdx : 0
+            selectedResultCaseIdx: firstFailIdx >= 0 ? firstFailIdx : 0,
+            runtimeError:
+              resultType === 'runtime_error'
+                ? { message: casesResult[firstFailIdx]?.actualOutput }
+                : undefined
           });
         }
       }
@@ -1396,7 +1519,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
         totalCases: 0,
         cases: [],
         selectedResultCaseIdx: 0,
-        runtimeError: { message: `Unable to connect to host compiler: ${e.message}` }
+        runtimeError: { message: `Unable to connect to execution service: ${e.message}` }
       });
     } finally {
       setIsExecuting(false);
@@ -1442,20 +1565,50 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
     }
 
     try {
-      const response = await fetch('/api/compile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          code,
-          testCases: currentProblem.testCases.map((tc) => ({
-            input: tc.input,
-            expectedOutput: tc.expectedOutput
-          }))
-        })
-      });
+      const compilerEndpoint = (import.meta as any).env?.VITE_COMPILER_API_URL || '/api/compile';
+      const localFullProblem = getProblemById(currentProblem.id);
+      const evalTestCases =
+        currentProblem.testCases.some((tc) => !tc.isPublic) || !localFullProblem
+          ? currentProblem.testCases
+          : localFullProblem.testCases;
 
-      if (response.ok) {
-        const data = await response.json();
+      // 1. Prefer server-side Supabase Edge Function judge when deployed; fall back to local/remote compiler API
+      const serverData = await invokeServerJudgeSubmission(currentProblem.id, code);
+      let data = serverData;
+
+      if (!data) {
+        const response = await fetch(compilerEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            code,
+            testCases: evalTestCases.map((tc) => ({
+              input: tc.input,
+              expectedOutput: tc.expectedOutput
+            }))
+          })
+        });
+        if (response.ok) {
+          data = await response.json();
+        }
+      }
+
+      if (data) {
+        const localComplexity = analyzeCppComplexity(
+          code,
+          currentProblem.timeComplexity,
+          currentProblem.spaceComplexity
+        );
+        const complexityReport: CppComplexityReport = {
+          timeComplexity: data.timeComplexity || localComplexity.timeComplexity,
+          spaceComplexity: data.spaceComplexity || localComplexity.spaceComplexity,
+          timeReason: data.timeReason || localComplexity.timeReason,
+          spaceReason: data.spaceReason || localComplexity.spaceReason,
+          isOptimal: typeof data.isOptimal === 'boolean' ? data.isOptimal : localComplexity.isOptimal,
+          optimalTimeComplexity: data.optimalTimeComplexity || currentProblem.timeComplexity,
+          optimalSpaceComplexity: data.optimalSpaceComplexity || currentProblem.spaceComplexity
+        };
+
         if (!data.success && data.status === 'compilation_error') {
           const cleanDump = cleanCompilerOutput(data.compilerError || '');
           const errDiag: CompilerDiagnostic = {
@@ -1465,7 +1618,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
             errorType: 'Compilation Error',
             message: cleanDump.split('\n')[0] || 'Compilation failed',
             compilerDump: cleanDump,
-            doubtTraceTip: 'DoubtTrace: Fix the compilation error identified by GCC above before running.'
+            doubtTraceTip: 'DoubtTrace: Fix the compilation error identified during C++17 compilation before running.'
           };
           setDiagnostic(errDiag);
           setExecResult({
@@ -1475,32 +1628,48 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
             runtimeMs: 0,
             compilationTimeMs: data.compilationTimeMs,
             totalPassed: 0,
-            totalCases: currentProblem.testCases.length,
+            totalCases: evalTestCases.length,
             cases: [],
             selectedResultCaseIdx: 0,
+            submittedCode: code,
+            submittedAt: new Date().toISOString(),
             compileError: {
               line: data.line || 1,
               column: data.column || 1,
               message: cleanDump.split('\n')[0] || 'Compilation failed',
               rawDump: cleanDump,
-              doubtTraceTip: 'DoubtTrace: Fix the compilation error identified by GCC above before running.'
+              doubtTraceTip: 'DoubtTrace: Fix the compilation error identified during C++17 compilation before running.'
             }
           });
+          if (!serverData) {
+            await recordCodingSubmissionInDB({
+              problemId: currentProblem.id,
+              submittedCode: code,
+              status: 'compilation_error',
+              testsPassed: 0,
+              testsTotal: evalTestCases.length,
+              executionTimeMs: 0,
+              timeComplexity: complexityReport.timeComplexity,
+              spaceComplexity: complexityReport.spaceComplexity,
+              isOptimal: false
+            });
+          }
+          fetchProblemSubmissions(currentProblem.id).then(setSubmissionsHistory).catch(() => {});
           setIsExecuting(false);
           return;
         }
 
         if (Array.isArray(data.results)) {
           const casesResult: CaseExecutionResult[] = data.results.map((res: any, idx: number) => {
-            const tc = currentProblem.testCases[idx];
+            const tc = evalTestCases[idx] || { input: res.input || '', expectedOutput: res.expectedOutput || '', isPublic: Boolean(res.isPublic) };
             return {
-              input: tc.input,
-              expectedOutput: tc.expectedOutput,
+              input: res.input ?? tc.input,
+              expectedOutput: res.expectedOutput ?? tc.expectedOutput,
               actualOutput: res.actualOutput || '<no stdout produced>',
-              passed: res.passed,
-              status: res.status,
+              passed: Boolean(res.passed),
+              status: res.status || (res.passed ? 'accepted' : 'wrong_answer'),
               runtimeMs: res.executionTimeMs || 1.0,
-              isPublic: tc.isPublic,
+              isPublic: typeof res.isPublic === 'boolean' ? res.isPublic : tc.isPublic,
               isEdgeCase: tc.isEdgeCase,
               explanation: tc.explanation
             };
@@ -1510,19 +1679,31 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
           const allPassed = totalPassed === casesResult.length;
           const totalRuntime = casesResult.reduce((acc, c) => acc + c.runtimeMs, 0);
           const firstFailIdx = casesResult.findIndex((c) => !c.passed);
+          const firstFailCase = firstFailIdx >= 0 ? casesResult[firstFailIdx] : undefined;
 
+          let resultType: ExecutionResultState['type'] = 'accepted';
           let statusText = 'Accepted';
           if (!allPassed) {
-            const failedCase = casesResult[firstFailIdx];
-            if (failedCase && !failedCase.isPublic) {
-              statusText = `Wrong Answer (Failed on Hidden Testcase #${firstFailIdx + 1})`;
+            if (firstFailCase?.status === 'time_limit_exceeded') {
+              resultType = 'time_limit_exceeded';
+              statusText = firstFailCase.isPublic
+                ? 'Time Limit Exceeded'
+                : `Time Limit Exceeded (Hidden Testcase #${firstFailIdx + 1})`;
+            } else if (firstFailCase?.status === 'runtime_error') {
+              resultType = 'runtime_error';
+              statusText = firstFailCase.isPublic
+                ? 'Runtime Error'
+                : `Runtime Error (Hidden Testcase #${firstFailIdx + 1})`;
             } else {
-              statusText = 'Wrong Answer';
+              resultType = 'wrong_answer';
+              statusText = firstFailCase && !firstFailCase.isPublic
+                ? `Wrong Answer (Failed on Hidden Testcase #${firstFailIdx + 1})`
+                : 'Wrong Answer';
             }
           }
 
           setExecResult({
-            type: allPassed ? 'accepted' : 'wrong_answer',
+            type: resultType,
             statusText,
             isSubmission: true,
             runtimeMs: Math.round(totalRuntime * 10) / 10,
@@ -1530,17 +1711,48 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
             totalPassed,
             totalCases: casesResult.length,
             cases: casesResult,
-            selectedResultCaseIdx: firstFailIdx >= 0 ? firstFailIdx : 0
+            selectedResultCaseIdx: firstFailIdx >= 0 ? firstFailIdx : 0,
+            submittedCode: data.submittedCode || code,
+            submittedAt: new Date().toISOString(),
+            complexity: complexityReport,
+            runtimeError:
+              resultType === 'runtime_error'
+                ? { message: firstFailCase?.actualOutput || 'Runtime error during execution.' }
+                : undefined
           });
+
+          const dbStatus = allPassed
+            ? 'accepted'
+            : (firstFailCase?.status || 'wrong_answer');
+
+          if (!serverData) {
+            await recordCodingSubmissionInDB({
+              problemId: currentProblem.id,
+              submittedCode: code,
+              status: dbStatus,
+              testsPassed: totalPassed,
+              testsTotal: casesResult.length,
+              executionTimeMs: totalRuntime,
+              timeComplexity: complexityReport.timeComplexity,
+              spaceComplexity: complexityReport.spaceComplexity,
+              isOptimal: allPassed && complexityReport.isOptimal
+            });
+          }
+          fetchProblemSubmissions(currentProblem.id).then(setSubmissionsHistory).catch(() => {});
 
           if (allPassed) {
             try {
-              const solved = JSON.parse(localStorage.getItem('traceon_solved_problem_ids') || '[]');
+              const solved = loadSolvedProblemIds();
               if (!solved.includes(currentProblem.id)) {
-                solved.push(currentProblem.id);
-                localStorage.setItem('traceon_solved_problem_ids', JSON.stringify(solved));
+                saveSolvedProblemIds([...solved, currentProblem.id]);
               }
             } catch (_) { }
+
+            fetchSolvedProblemSolution(currentProblem.id)
+              .then((sol) => {
+                if (sol) setUnlockedSolution(sol);
+              })
+              .catch(() => {});
 
             if (onRecordCodingRun) {
               onRecordCodingRun({
@@ -1548,12 +1760,12 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                 title: currentProblem.title,
                 category: currentProblem.topic,
                 difficulty: currentProblem.difficulty === 'Beginner' ? 'Beginner' : currentProblem.difficulty === 'Intermediate' ? 'Intermediate' : 'Hard',
-                timeComplexity: currentProblem.timeComplexity,
-                spaceComplexity: currentProblem.spaceComplexity,
-                isOptimal: true
+                timeComplexity: complexityReport.timeComplexity,
+                spaceComplexity: complexityReport.spaceComplexity,
+                isOptimal: complexityReport.isOptimal
               });
             }
-            setBenchmarkToast(`Accepted! All ${casesResult.length} test cases passed on g++ 16.1.0 (+45 XP)`);
+            setBenchmarkToast(`Accepted! All ${casesResult.length} test cases passed (+40 AlgoTokens)`);
             setTimeout(() => setBenchmarkToast(null), 6000);
           }
         }
@@ -1568,7 +1780,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
         totalCases: 0,
         cases: [],
         selectedResultCaseIdx: 0,
-        runtimeError: { message: `Unable to connect to host compiler: ${e.message}` }
+        runtimeError: { message: `Unable to connect to execution service: ${e.message}` }
       });
     } finally {
       setIsExecuting(false);
@@ -1590,7 +1802,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
   };
 
   // Filtered problem list for picker modal
-  const filteredProblems = PLACEMENT_QUESTION_BANK.filter((p) => {
+  const filteredProblems = problemsCatalog.filter((p) => {
     const matchTopic = topicFilter === 'All' || p.topic === topicFilter;
     const matchDiff = difficultyFilter === 'All' || p.difficulty === difficultyFilter;
     const matchSearch =
@@ -1619,7 +1831,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
               title="Back to LeetCode-style Problemset Questionnaire"
             >
               <Code2 className="w-3.5 h-3.5 text-cyan-600 group-hover:-translate-x-0.5 transition-transform" />
-              <span>◀ All Problems (60)</span>
+              <span>◀ All Problems ({problemsCatalog.length})</span>
             </button>
           )}
 
@@ -2045,17 +2257,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
             </div>
 
             {/* Action Bar (Run Tests, Trace, Reset) */}
-            <div className="px-4 py-2.5 bg-[#1f1f23] border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-mono text-slate-400">Target Complexity:</span>
-                <span className="text-[11px] font-mono text-emerald-400 font-bold bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800">
-                  {currentProblem.timeComplexity}
-                </span>
-                <span className="text-[11px] font-mono text-cyan-400 font-bold bg-cyan-950/60 px-2 py-0.5 rounded border border-cyan-800">
-                  {currentProblem.spaceComplexity}
-                </span>
-              </div>
-
+            <div className="px-4 py-2.5 bg-[#1f1f23] border-b border-slate-800 flex flex-wrap items-center justify-end gap-2 text-xs">
               <div className="flex items-center gap-2">
                 {/* Run Code (Selected Testcase / Custom Input) */}
                 <button
@@ -2196,23 +2398,21 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                   )}
                 </button>
 
-                <span className="text-zinc-600 px-0.5">|</span>
-
-                {/* 3. TraceON Memory Visualizer Tab */}
+                {/* 3. Submission History Tab */}
                 <button
-                  onClick={handleRunAndTrace}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-all cursor-pointer ${consoleTab === 'trace'
+                  onClick={() => setConsoleTab('submissions')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-all cursor-pointer ${consoleTab === 'submissions'
                     ? 'bg-[#27272a] text-white shadow-xs'
                     : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#27272a]/60'
                     }`}
                 >
-                  <Cpu className="w-4 h-4 text-cyan-400" />
-                  <span>C++ Visualizer</span>
+                  <Clock className="w-4 h-4 text-amber-400" />
+                  <span>Submissions ({submissionsHistory.length})</span>
                 </button>
               </div>
 
-              {/* Right Side: Host Compiler or Trace Controls */}
-              {consoleTab === 'trace' ? (
+              {/* Right Side: Trace Controls when Visualizer is active */}
+              {consoleTab === 'trace' && (
                 <div className="flex items-center gap-2 text-xs font-mono text-zinc-300">
                   <span className="text-zinc-400 text-[11px]">
                     Step {currentStepIdx + 1} of {Math.max(1, steps.length)}
@@ -2224,11 +2424,6 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                   >
                     <span>Full Screen</span>
                   </button>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 text-[11px] font-mono text-zinc-400">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span className="hidden sm:inline">Host GCC: g++ 16.1.0 C++17</span>
                 </div>
               )}
             </div>
@@ -2298,17 +2493,34 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
 
                         if (isRawInputMode) {
                           return (
-                            <div className="space-y-1.5">
-                              <span className="text-zinc-400 text-xs font-mono font-medium block">
-                                Raw stdin (Standard Input)
-                              </span>
-                              <textarea
-                                value={tc.input}
-                                onChange={(e) => handleUpdateTestCaseInput(selectedCaseIdx, e.target.value)}
-                                rows={Math.min(6, Math.max(3, tc.input.split('\n').length + 1))}
-                                className="w-full p-3 bg-[#27272a] text-zinc-100 rounded-xl font-mono text-xs border border-zinc-700/60 focus:outline-none focus:ring-1 focus:ring-zinc-400 resize-y"
-                                placeholder="Enter input data for this test case..."
-                              />
+                            <div className="space-y-3">
+                              <div className="space-y-1.5">
+                                <span className="text-zinc-400 text-xs font-mono font-medium block">
+                                  Raw stdin (Standard Input)
+                                </span>
+                                <textarea
+                                  value={tc.input}
+                                  onChange={(e) => handleUpdateTestCaseInput(selectedCaseIdx, e.target.value)}
+                                  rows={Math.min(6, Math.max(3, tc.input.split('\n').length + 1))}
+                                  className="w-full p-3 bg-[#27272a] text-zinc-100 rounded-xl font-mono text-xs border border-zinc-700/60 focus:outline-none focus:ring-1 focus:ring-zinc-400 resize-y"
+                                  placeholder="Enter input data for this test case..."
+                                />
+                              </div>
+
+                              {tc.isCustom && (
+                                <div className="space-y-1.5">
+                                  <span className="text-zinc-400 text-xs font-mono font-medium block">
+                                    Expected Output (Optional — leave blank to auto-verify with reference solution)
+                                  </span>
+                                  <textarea
+                                    value={tc.expectedOutput || ''}
+                                    onChange={(e) => handleUpdateTestCaseExpectedOutput(selectedCaseIdx, e.target.value)}
+                                    rows={2}
+                                    className="w-full p-2.5 bg-[#27272a] text-cyan-300 rounded-xl font-mono text-xs border border-zinc-700/60 focus:outline-none focus:ring-1 focus:ring-zinc-400 resize-y"
+                                    placeholder="Leave blank to compute expected output automatically on Run Code..."
+                                  />
+                                </div>
+                              )}
                             </div>
                           );
                         }
@@ -2340,8 +2552,21 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                               </div>
                             ))}
 
-                            {/* Expected Output Notice */}
-                            {tc.expectedOutput ? (
+                            {/* Expected Output Notice or Custom Expected Input */}
+                            {tc.isCustom ? (
+                              <div className="space-y-1.5 pt-1">
+                                <label className="text-zinc-400 text-xs font-mono font-medium block">
+                                  Expected Output (Optional)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={tc.expectedOutput || ''}
+                                  onChange={(e) => handleUpdateTestCaseExpectedOutput(selectedCaseIdx, e.target.value)}
+                                  className="w-full bg-[#27272a] text-cyan-300 rounded-xl px-3.5 py-2.5 font-mono text-sm border border-zinc-700/70 focus:border-cyan-500 focus:outline-none transition-all"
+                                  placeholder="Leave blank to auto-verify with C++17 reference solution on Run Code"
+                                />
+                              </div>
+                            ) : tc.expectedOutput ? (
                               <div className="space-y-1.5 pt-1">
                                 <span className="text-zinc-500 text-[11px] font-mono block">
                                   Expected Output:
@@ -2350,11 +2575,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                                   {tc.expectedOutput}
                                 </div>
                               </div>
-                            ) : (
-                              <div className="p-3 bg-[#27272a]/50 rounded-xl border border-zinc-800 text-zinc-400 text-xs font-mono">
-                                💡 Expected output for this custom test case will be dynamically generated against the optimal C++ reference solution when you click <strong>Run Code</strong>.
-                              </div>
-                            )}
+                            ) : null}
                           </>
                         );
                       })()}
@@ -2371,7 +2592,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                     <div className="p-8 text-center space-y-3 font-mono">
                       <Loader2 className="w-8 h-8 animate-spin text-cyan-400 mx-auto" />
                       <div className="text-sm font-bold text-zinc-200">
-                        {execResult?.isSubmission ? 'Evaluating all test cases on host GCC...' : 'Compiling & executing code on g++ 16.1.0...'}
+                        {execResult?.isSubmission ? 'Evaluating all test cases...' : 'Compiling & executing C++17 code...'}
                       </div>
                       <p className="text-xs text-zinc-500">
                         Real C++17 process execution with piped standard streams.
@@ -2436,7 +2657,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                                 Compile Error
                               </h3>
                               <div className="text-xs text-zinc-400 font-mono">
-                                Line {execResult.compileError?.line}, Column {execResult.compileError?.column} • g++ 16.1.0
+                                Line {execResult.compileError?.line}, Column {execResult.compileError?.column} &bull; C++17
                               </div>
                             </div>
                           )}
@@ -2490,20 +2711,144 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                         </div>
                       )}
 
-                      {/* B. RUNTIME ERROR BODY */}
-                      {execResult.type === 'runtime_error' && (
+                      {/* B. RUNTIME ERROR BODY (Standalone when no per-case results exist) */}
+                      {execResult.type === 'runtime_error' && execResult.cases.length === 0 && (
                         <div className="space-y-3">
                           <div className="p-4 bg-rose-950/80 rounded-xl border border-rose-800 text-rose-200 font-mono text-xs whitespace-pre-line leading-relaxed">
                             {execResult.runtimeError?.message}
                           </div>
                           {execResult.runtimeError?.message?.includes('Unable to connect') ? (
                             <p className="text-amber-400 text-xs font-sans">
-                              ⚡ The local compiler background service is restarting. Click <strong>Run Again</strong> to reconnect.
+                              ⚡ The C++17 execution service is unavailable or restarting. Click <strong>Run Again</strong> to retry.
                             </p>
                           ) : (
                             <p className="text-zinc-500 text-xs font-sans">
                               Common causes: index out of range on vector, dereferencing a nullptr, division by zero, or infinite recursion.
                             </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* B2. SUITE COVERAGE SUMMARY BAR (Public / Custom / Hidden) */}
+                      {execResult.cases.length > 0 && (() => {
+                        const publicCases = execResult.cases.filter((c) => c.isPublic && !c.isCustom);
+                        const customCases = execResult.cases.filter((c) => c.isCustom);
+                        const hiddenCases = execResult.cases.filter((c) => !c.isPublic);
+                        const pubPass = publicCases.filter((c) => c.passed).length;
+                        const custPass = customCases.filter((c) => c.passed).length;
+                        const hidPass = hiddenCases.filter((c) => c.passed).length;
+                        return (
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className="px-2.5 py-1 rounded-lg bg-[#27272a] border border-zinc-700 text-zinc-200">
+                              Public Cases: <strong className={pubPass === publicCases.length ? 'text-emerald-400' : 'text-rose-400'}>{pubPass}/{publicCases.length}</strong>
+                            </span>
+                            {customCases.length > 0 && (
+                              <span className="px-2.5 py-1 rounded-lg bg-[#27272a] border border-cyan-800/60 text-cyan-200">
+                                Custom Cases: <strong className={custPass === customCases.length ? 'text-emerald-400' : 'text-rose-400'}>{custPass}/{customCases.length}</strong>
+                              </span>
+                            )}
+                            {execResult.isSubmission ? (
+                              <span className="px-2.5 py-1 rounded-lg bg-[#27272a] border border-zinc-700 text-zinc-200">
+                                Hidden Cases: <strong className={hidPass === hiddenCases.length ? 'text-emerald-400' : 'text-rose-400'}>{hidPass}/{hiddenCases.length}</strong>
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-lg bg-[#1f1f23] border border-zinc-800 text-zinc-400">
+                                Hidden Evaluation Suite runs on Submit (+40 AlgoTokens on Accepted)
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {/* B3. LEETCODE-STYLE SUBMISSION METRICS & SUBMITTED CODE (SUBMIT ONLY) */}
+                      {execResult.isSubmission && execResult.type !== 'compile_error' && execResult.complexity && (
+                        <div className="space-y-3 p-4 rounded-2xl bg-[#1f1f24] border border-zinc-800">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                              Submission Analysis
+                            </span>
+                            {execResult.submittedAt && (
+                              <span className="text-[11px] text-zinc-500">
+                                Submitted {new Date(execResult.submittedAt).toLocaleTimeString()}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Runtime + Time Complexity + Space Complexity */}
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <div className="p-3 rounded-xl bg-[#27272a] border border-zinc-700/70 space-y-1">
+                              <div className="flex items-center justify-between text-[10px] text-zinc-400 uppercase font-bold">
+                                <span>Runtime</span>
+                                <Zap className="w-3 h-3 text-emerald-400" />
+                              </div>
+                              <div className="text-base font-black text-white">{execResult.runtimeMs} ms</div>
+                              <div className="text-[10px] text-zinc-400">
+                                Compile: {execResult.compilationTimeMs ?? 0} ms • C++17
+                              </div>
+                            </div>
+
+                            <div className="p-3 rounded-xl bg-[#27272a] border border-zinc-700/70 space-y-1">
+                              <div className="flex items-center justify-between text-[10px] text-zinc-400 uppercase font-bold">
+                                <span>Time Complexity</span>
+                                <Cpu className="w-3 h-3 text-cyan-400" />
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="text-base font-black text-cyan-300">
+                                  {execResult.complexity.timeComplexity}
+                                </span>
+                                {execResult.complexity.isOptimal ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 text-[9px] font-bold">
+                                    Optimal
+                                  </span>
+                                ) : execResult.complexity.optimalTimeComplexity ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800 text-[9px] font-bold">
+                                    Target: {execResult.complexity.optimalTimeComplexity}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="text-[10px] text-zinc-400 font-sans leading-snug">
+                                {execResult.complexity.timeReason}
+                              </div>
+                            </div>
+
+                            <div className="p-3 rounded-xl bg-[#27272a] border border-zinc-700/70 space-y-1">
+                              <div className="flex items-center justify-between text-[10px] text-zinc-400 uppercase font-bold">
+                                <span>Space Complexity</span>
+                                <HardDrive className="w-3 h-3 text-purple-400" />
+                              </div>
+                              <div className="text-base font-black text-purple-300">
+                                {execResult.complexity.spaceComplexity}
+                              </div>
+                              <div className="text-[10px] text-zinc-400 font-sans leading-snug">
+                                {execResult.complexity.spaceReason}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Submitted Code Block */}
+                          {execResult.submittedCode && (
+                            <div className="space-y-1.5 pt-1">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-bold text-zinc-300">
+                                  Submitted Code (C++17)
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(execResult.submittedCode || '').catch(() => {});
+                                    setCopiedSubmittedCode(true);
+                                    setTimeout(() => setCopiedSubmittedCode(false), 1800);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-[#27272a] hover:bg-[#323238] text-zinc-200 border border-zinc-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  {copiedSubmittedCode ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                                  <span>{copiedSubmittedCode ? 'Copied' : 'Copy Code'}</span>
+                                </button>
+                              </div>
+                              <pre className="p-3.5 bg-[#121215] border border-zinc-800 rounded-xl text-zinc-200 font-mono text-xs overflow-x-auto max-h-64 leading-relaxed">
+                                {execResult.submittedCode}
+                              </pre>
+                            </div>
                           )}
                         </div>
                       )}
@@ -2524,6 +2869,9 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                               >
                                 <span className={`w-2 h-2 rounded-full ${c.passed ? 'bg-emerald-400' : 'bg-rose-400'}`} />
                                 <span>Case {idx + 1}</span>
+                                {c.isCustom && (
+                                  <span className="text-[10px] text-cyan-400 font-sans">(Custom)</span>
+                                )}
                                 {!c.isPublic && (
                                   <span className="text-[10px] text-zinc-500 font-sans">(Hidden)</span>
                                 )}
@@ -2565,7 +2913,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                                     </div>
                                     <p className="text-xs text-zinc-400 font-sans leading-relaxed">
                                       {sc.passed
-                                        ? 'This hidden test case was evaluated successfully by host GCC. Test input and expected output remain concealed to preserve assessment integrity.'
+                                        ? 'This hidden test case passed evaluation. Test input and expected output remain concealed to preserve assessment integrity.'
                                         : 'Your solution did not match the expected result on this hidden evaluation case. Inputs and outputs are kept hidden to evaluate edge case resilience.'}
                                     </p>
                                     {sc.status === 'runtime_error' && (
@@ -2612,7 +2960,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                                           Expected
                                         </span>
                                         <div className="p-3 bg-[#27272a] text-zinc-300 rounded-xl font-mono text-xs whitespace-pre overflow-x-auto border border-zinc-800">
-                                          {sc.expectedOutput}
+                                          {sc.expectedOutput || (sc.expectedOutputEvaluated === false ? '<No expected output provided>' : '')}
                                         </div>
                                       </div>
                                     </div>
@@ -2669,6 +3017,100 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                     isFullScreen={isTraceFullScreen}
                     onToggleFullScreen={() => setIsTraceFullScreen(true)}
                   />
+                </div>
+              )}
+
+              {/* TAB 4: DATABASE SUBMISSION HISTORY */}
+              {consoleTab === 'submissions' && (
+                <div className="space-y-2.5 text-xs font-mono">
+                  {loadingSubmissions ? (
+                    <div className="py-8 text-center text-zinc-400">Loading submissions...</div>
+                  ) : submissionsHistory.length === 0 ? (
+                    <div className="py-8 text-center text-zinc-400">
+                      No submissions recorded for {currentProblem.id} yet. Click Submit to evaluate and save your run.
+                    </div>
+                  ) : (
+                    submissionsHistory.map((sub) => {
+                      const isExpanded = expandedSubmissionId === sub.id;
+                      const fallbackComp = !sub.timeComplexity || !sub.spaceComplexity
+                        ? analyzeCppComplexity(sub.submittedCode, currentProblem.timeComplexity, currentProblem.spaceComplexity)
+                        : null;
+                      const dispTime = sub.timeComplexity || fallbackComp?.timeComplexity || '—';
+                      const dispSpace = sub.spaceComplexity || fallbackComp?.spaceComplexity || '—';
+                      return (
+                        <div
+                          key={sub.id}
+                          className="rounded-xl bg-[#27272a] border border-zinc-700/80 overflow-hidden"
+                        >
+                          <div className="p-3 flex flex-wrap items-center justify-between gap-3">
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`font-bold uppercase text-[11px] px-2 py-0.5 rounded ${
+                                    sub.status === 'accepted'
+                                      ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-700/50'
+                                      : 'bg-rose-950/80 text-rose-400 border border-rose-700/50'
+                                  }`}
+                                >
+                                  {sub.status.replace(/_/g, ' ')}
+                                </span>
+                                <span className="text-zinc-200 font-bold">
+                                  {sub.testsPassed}/{sub.testsTotal} cases
+                                </span>
+                                <span className="text-zinc-500">•</span>
+                                <span className="text-zinc-300">{sub.executionTimeMs} ms</span>
+                                <span className="px-1.5 py-0.5 rounded bg-cyan-950/70 text-cyan-300 border border-cyan-800/60 text-[10px]">
+                                  Time: {dispTime}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-purple-950/70 text-purple-300 border border-purple-800/60 text-[10px]">
+                                  Space: {dispSpace}
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-zinc-500">
+                                {new Date(sub.createdAt).toLocaleString()}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => setExpandedSubmissionId(isExpanded ? null : sub.id)}
+                                className="px-2.5 py-1 rounded-lg bg-[#18181b] hover:bg-zinc-800 text-cyan-300 border border-zinc-700 text-[11px] font-bold cursor-pointer"
+                              >
+                                {isExpanded ? 'Hide Code' : 'View Code'}
+                              </button>
+                              <button
+                                onClick={() => {
+                                  if (sub.submittedCode) setCode(sub.submittedCode);
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-600 text-[11px] font-bold cursor-pointer"
+                              >
+                                Load Code
+                              </button>
+                            </div>
+                          </div>
+
+                          {isExpanded && (
+                            <div className="px-3 pb-3 pt-2 border-t border-zinc-800 bg-[#18181b] space-y-2">
+                              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                                <span>Submitted C++17 Source Code</span>
+                                <button
+                                  type="button"
+                                  onClick={() => navigator.clipboard?.writeText(sub.submittedCode || '').catch(() => {})}
+                                  className="px-2 py-0.5 rounded bg-[#27272a] hover:bg-zinc-700 text-zinc-200 border border-zinc-700 text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                  <span>Copy</span>
+                                </button>
+                              </div>
+                              <pre className="p-3 rounded-xl bg-[#121215] border border-zinc-800 text-zinc-200 text-xs overflow-x-auto max-h-60 leading-relaxed">
+                                {sub.submittedCode}
+                              </pre>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
               )}
 
@@ -2806,7 +3248,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
             {/* Modal Footer */}
             <div className="p-3 bg-slate-50 border-t border-slate-200 text-right">
               <span className="text-xs font-mono text-slate-500">
-                Showing {filteredProblems.length} of {PLACEMENT_QUESTION_BANK.length} problems
+                Showing {filteredProblems.length} of {problemsCatalog.length} problems
               </span>
             </div>
 
@@ -2852,21 +3294,26 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
               <div>
                 <span className="text-xs font-bold text-slate-700 block mb-1">C++17 Reference Implementation:</span>
                 <pre className="p-4 bg-slate-900 rounded-2xl text-slate-100 overflow-x-auto text-xs leading-5">
-                  {currentProblem.referenceSolution}
+                  {unlockedSolution?.referenceCode ||
+                    currentProblem.referenceSolution ||
+                    '// Solve this problem first to unlock the verified editorial implementation.'}
                 </pre>
               </div>
 
-              <div className="text-right pt-2">
-                <button
-                  onClick={() => {
-                    setCode(currentProblem.referenceSolution);
-                    setShowSolutionModal(false);
-                  }}
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold cursor-pointer transition-colors"
-                >
-                  Load Solution into Editor
-                </button>
-              </div>
+              {(unlockedSolution?.referenceCode || currentProblem.referenceSolution) && (
+                <div className="text-right pt-2">
+                  <button
+                    onClick={() => {
+                      const sol = unlockedSolution?.referenceCode || currentProblem.referenceSolution;
+                      if (sol) setCode(sol);
+                      setShowSolutionModal(false);
+                    }}
+                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold cursor-pointer transition-colors"
+                  >
+                    Load Solution into Editor
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

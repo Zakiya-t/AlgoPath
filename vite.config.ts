@@ -1,4 +1,4 @@
-import { defineConfig, Plugin } from 'vite';
+import { defineConfig, loadEnv, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { spawnSync } from 'child_process';
 import fs from 'fs';
@@ -51,7 +51,146 @@ function normalizeOutput(raw: string | undefined): string {
 // Uses authentic host GCC (g++.exe 16.1.0) with real OS processes,
 // sandboxed timeouts, memory limits, and piped standard input/output.
 // =========================================================================
-function cppCompilerBackendPlugin(): Plugin {
+let cachedWorkingGeminiModel: string | null = null;
+
+async function discoverLiveGeminiModels(rawKey: string): Promise<string[]> {
+  try {
+    const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=50', {
+      method: 'GET',
+      headers: { 'x-goog-api-key': rawKey.trim() }
+    });
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    const models = Array.isArray(data?.models) ? data.models : [];
+    const usable = models
+      .filter(
+        (m: any) =>
+          Array.isArray(m?.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent') &&
+          typeof m?.name === 'string' &&
+          !m.name.includes('embedding') &&
+          !m.name.includes('tts') &&
+          !m.name.includes('image')
+      )
+      .map((m: any) => m.name.replace(/^models\//, ''));
+    const ranked = [...usable].sort((a, b) => {
+      const score = (id: string) =>
+        (id.includes('flash-lite') ? 50 : 0) +
+        (id.includes('flash') ? 40 : 0) +
+        (id.includes('hydrogen') ? 35 : 0) +
+        (id.includes('latest') ? 20 : 0) -
+        (id.includes('pro') ? 5 : 0);
+      return score(b) - score(a);
+    });
+    return ranked.slice(0, 4);
+  } catch {
+    return [];
+  }
+}
+
+async function postGeminiWithFallback(preferredModel: string, rawKey: string, requestBody: Record<string, any>) {
+  const key = rawKey.trim();
+  const baseCandidates = Array.from(
+    new Set([
+      ...(cachedWorkingGeminiModel ? [cachedWorkingGeminiModel] : []),
+      ...(preferredModel ? [preferredModel] : []),
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-4-hydrogen',
+      'gemini-flash-latest',
+      'gemini-2.5-flash'
+    ])
+  );
+
+  let candidateModels = [...baseCandidates];
+  let discoveredOnce = false;
+  let lastStatus = 500;
+  const errSummaries: string[] = [];
+
+  for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
+    const model = candidateModels[mIdx];
+    const baseBody = {
+      ...requestBody,
+      generationConfig: {
+        ...(requestBody.generationConfig || {}),
+        ...(model.includes('2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {})
+      }
+    };
+    const baseAiStudio = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const endpoints: { url: string; headers: Record<string, string>; label: string }[] = [
+      { label: `${model}@AIStudio(header)`, url: baseAiStudio, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key } },
+      { label: `${model}@AIStudio(query)`, url: `${baseAiStudio}?key=${encodeURIComponent(key)}`, headers: { 'Content-Type': 'application/json' } }
+    ];
+    if (key.startsWith('AQ.')) {
+      endpoints.push({
+        label: `${model}@Vertex(header)`,
+        url: `https://aiplatform.googleapis.com/v1/publishers/google/models/${model}:generateContent`,
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }
+      });
+    }
+
+    let modelNotFound = false;
+    for (const att of endpoints) {
+      const resp = await fetch(att.url, {
+        method: 'POST',
+        headers: att.headers,
+        body: JSON.stringify(baseBody)
+      });
+      if (resp.ok) {
+        cachedWorkingGeminiModel = model;
+        return { ok: true as const, modelUsed: model, json: await resp.json() };
+      }
+      lastStatus = resp.status;
+      const bodyText = await resp.text().catch(() => '');
+      errSummaries.push(`${att.label} -> ${resp.status}: ${bodyText.slice(0, 130)}`);
+      if (resp.status === 404) {
+        modelNotFound = true;
+      }
+      if (![400, 401, 403, 404].includes(resp.status)) {
+        return { ok: false as const, status: lastStatus, errText: errSummaries.join(' | ') };
+      }
+    }
+
+    // If hardcoded candidates 404'd, dynamically discover live models enabled on this API key
+    if (modelNotFound && !discoveredOnce && mIdx === baseCandidates.length - 1) {
+      discoveredOnce = true;
+      const liveModels = await discoverLiveGeminiModels(key);
+      for (const lm of liveModels) {
+        if (!candidateModels.includes(lm)) candidateModels.push(lm);
+      }
+    }
+  }
+
+  return {
+    ok: false as const,
+    status: lastStatus,
+    errText: errSummaries.slice(0, 4).join(' | ')
+  };
+}
+
+function extractGeminiJsonText(payload: any): string {
+  const parts = payload?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  const combined = parts
+    .filter((p: any) => p && p.thought !== true && typeof p.text === 'string')
+    .map((p: any) => p.text)
+    .join('\n')
+    .trim();
+  if (!combined) return '';
+  const stripped = combined
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const firstBrace = stripped.indexOf('{');
+  const lastBrace = stripped.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return stripped.slice(firstBrace, lastBrace + 1);
+  }
+  return stripped;
+}
+
+function cppCompilerBackendPlugin(serverEnv: Record<string, string>): Plugin {
   return {
     name: 'cpp-compiler-backend',
     configureServer(server) {
@@ -203,13 +342,15 @@ function cppCompilerBackendPlugin(): Plugin {
                 }
 
                 const actualOut = normalizeOutput(runResult.stdout);
-                const passed = expectedOut ? actualOut === expectedOut : true;
+                const hasExpected = expectedOut.length > 0;
+                const passed = hasExpected ? actualOut === expectedOut : true;
                 if (!passed) allPassed = false;
 
                 results.push({
                   input: tc.input,
                   expectedOutput: expectedOut,
                   actualOutput: actualOut,
+                  expectedOutputEvaluated: hasExpected,
                   passed,
                   status: passed ? 'accepted' : 'wrong_answer',
                   executionTimeMs
@@ -300,14 +441,255 @@ function cppCompilerBackendPlugin(): Plugin {
           }
         });
       });
+
+      // 2. Local Dev DoubtTrace AI Agent Endpoint: /api/agent/generate (uses server-only GEMINI_API_KEY + g++ verification)
+      server.middlewares.use('/api/agent/generate', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'Method Not Allowed' }));
+          return;
+        }
+        let body = '';
+        req.on('data', (chunk) => { body += chunk; });
+        req.on('end', async () => {
+          res.setHeader('Content-Type', 'application/json');
+          const apiKey = (serverEnv.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim();
+          if (!apiKey) {
+            res.end(JSON.stringify({ available: false, reason: 'GEMINI_API_KEY not configured locally' }));
+            return;
+          }
+          try {
+            const {
+              topicId,
+              topicName,
+              syllabusFocus,
+              difficultyMode,
+              timingPolicy,
+              attemptNumber,
+              generationSeed,
+              unresolvedMistakes,
+              priorTitles,
+              fullUserProgress,
+              conceptMapContext,
+              learningNotesContext,
+              questionBankContext
+            } = JSON.parse(body || '{}');
+            const seedStr = String(generationSeed || Date.now().toString(36));
+            const avoidTitlesList = Array.isArray(priorTitles) ? priorTitles.slice(0, 12) : [];
+            const preferredModel = (serverEnv.GEMINI_MODEL || process.env.GEMINI_MODEL || '').trim();
+            const codingMins = timingPolicy?.codingMinutes ?? 75;
+            const theoryMins = timingPolicy?.theoryMinutes ?? 25;
+            const timingLabel = timingPolicy?.label ?? 'Standard Level Evaluation';
+            const diffGuidance =
+              difficultyMode === 'Complex'
+                ? 'COMPLEX difficulty: require strict Big-O optimization, subtle boundary cases (negative numbers, empty/size-1, overflow, ties), and deep invariant MCQs.'
+                : 'MEDIUM difficulty: practical standard C++17 problems solvable within the allotted coding time, fair edge cases, and clear conceptual/debug MCQs.';
+
+            const sysPrompt = `You are the DoubtTrace Autonomous Assessment Authoring Agent for AlgoPath (C++17 & DSA).
+EXACT EVALUATION BLUEPRINT (6 TASKS TOTAL = 100% | ${timingLabel}: ${codingMins}m Coding + ${theoryMins}m Theory):
+- Section A — C++17 Coding Lab (75% = 75 pts across 2 complementary coding questions):
+  - Problem 1 (35 pts: 28 pts Judge + 7 pts Big-O Review): Focuses on core concepts of ${topicId}.
+  - Problem 2 (40 pts: 32 pts Judge + 8 pts Big-O Review): Focuses on applied/edge-case concepts so Q1 + Q2 together cover ALL concepts taught in ${topicId}!
+- Section B — Conceptual Quiz + Descriptive (25% = 25 pts):
+  - 3 original MCQs (5 pts each = 15 pts) testing concepts, output tracing, debugging, or prerequisite links.
+  - 1 original Descriptive Reasoning Prompt (10 pts) verifying Big-O trade-offs & edge cases.
+
+GROUNDING RULES:
+- Use ONLY the student's AlgoPath Learning Notes sections, Quick Revision rules, Common Mistakes, Concept Map prerequisites/dependents, Coding Lab question bank history, and full User Progress provided in the payload.
+- Ensure Q1 + Q2 cover complementary concepts from note sectionTitles & conceptTags without overlapping patterns.
+- Reference exact note section titles in MCQ recommendedNoteSection and target unresolved Mistake Vault tags.
+Topic: ${topicId} (${topicName}: ${syllabusFocus}).
+${diffGuidance}
+TECHNICAL RULES:
+1. BOTH coding problems MUST be self-contained C++17 reading ONLY std::cin and printing ONLY the answer cleanly to std::cout.
+2. BOTH referenceCode programs MUST compile cleanly with g++ -std=c++17 -O2 and handle all constraints.
+3. For EACH coding problem provide 2 publicTestCases and 3 hiddenTestCases with exact input and expectedOutput matching referenceCode stdout.
+4. Provide 3 original MCQs (options has 4 strings; correctAnswer matches one verbatim).
+5. Provide 1 descriptivePrompt testing Time/Space complexity justification & edge cases.
+6. UNIQUENESS MANDATE (Session Seed: ${seedStr}): Every invocation MUST invent completely NEW problem stories, scenarios, constraints, and MCQs. NEVER reuse, clone, or lightly paraphrase any title or problem listed in avoidPreviouslyAskedTitles.
+Return strictly JSON:
+{"adaptiveFocusNote":"...","codingProblems":[{"title":"...","pattern":"...","conceptsCovered":["..."],"difficulty":"${difficultyMode}","problemStatement":"...","inputFormat":"...","outputFormat":"...","constraints":["..."],"starterCode":"...","referenceCode":"...","targetTimeComplexity":"O(N)","targetSpaceComplexity":"O(1)","hints":["..."],"publicTestCases":[{"input":"...","expectedOutput":"..."}],"hiddenTestCases":[{"input":"...","expectedOutput":"..."}]}],"mcqs":[{"type":"concept","question":"...","codeSnippet":null,"options":["...","...","...","..."],"correctAnswer":"...","hint":"...","misconceptionTag":"...","explanation":"...","recommendedNoteSection":"..."}],"descriptivePrompt":{"question":"...","hint":"...","rubricKeywords":["..."],"sampleKeyPoints":"...","misconceptionTag":"..."}}`;
+
+            let retryErr = '';
+            let lastFailureReason = 'Dynamic generation did not produce a verified 2-problem set.';
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const callRes = await postGeminiWithFallback(preferredModel, apiKey, {
+                systemInstruction: { parts: [{ text: sysPrompt }] },
+                contents: [{
+                  role: 'user',
+                  parts: [{
+                    text: JSON.stringify({
+                      topicId,
+                      difficultyMode,
+                      attemptNumber,
+                      fullUserProgress: fullUserProgress || {},
+                      conceptMapContext: conceptMapContext || {},
+                      learningNotesContext: learningNotesContext || {},
+                      questionBankContext: questionBankContext || {},
+                      unresolvedMistakes: (unresolvedMistakes || []).slice(0, 6),
+                      avoidPreviouslyAskedTitles: avoidTitlesList,
+                      generationSeed: seedStr,
+                      ...(retryErr ? { compilerRetryError: retryErr } : {})
+                    })
+                  }]
+                }],
+                generationConfig: {
+                  responseMimeType: 'application/json',
+                  temperature: 0.72,
+                  maxOutputTokens: 5200
+                }
+              });
+              if (!callRes.ok) {
+                lastFailureReason = `Gemini HTTP ${callRes.status}: ${callRes.errText}`;
+                break;
+              }
+              const usedModelName = callRes.modelUsed;
+              const json = callRes.json;
+              const rawText = extractGeminiJsonText(json);
+              if (!rawText) {
+                lastFailureReason = 'Gemini returned an empty response payload.';
+                continue;
+              }
+              let bundle: any;
+              try {
+                bundle = JSON.parse(rawText);
+              } catch (parseErr: any) {
+                lastFailureReason = `Gemini returned malformed JSON: ${parseErr?.message || 'parse error'}`;
+                continue;
+              }
+              const cpList = Array.isArray(bundle?.codingProblems) ? bundle.codingProblems : [];
+              if (cpList.length < 2) {
+                lastFailureReason = `Agent returned ${cpList.length} coding problem(s); 2 required.`;
+                continue;
+              }
+              const avoidSet = new Set(avoidTitlesList.map((t: any) => String(t).trim().toLowerCase()));
+              const hasDuplicateTitle =
+                attempt === 0 &&
+                avoidSet.size > 0 &&
+                cpList.slice(0, 2).some((cp: any) => avoidSet.has(String(cp?.title || '').trim().toLowerCase()));
+              if (hasDuplicateTitle) {
+                retryErr = 'Duplicate title generated from avoidPreviouslyAskedTitles. Create two completely new scenarios with different titles.';
+                lastFailureReason = retryErr;
+                continue;
+              }
+
+              // Self-verify BOTH generated referenceCode programs with real local g++
+              let verifyErr = '';
+              for (let pIdx = 0; pIdx < 2; pIdx++) {
+                const cp = cpList[pIdx];
+                if (!cp?.referenceCode || !Array.isArray(cp.publicTestCases) || !Array.isArray(cp.hiddenTestCases)) {
+                  verifyErr = `Problem ${pIdx + 1} missing referenceCode or test cases`;
+                  break;
+                }
+                const tmpId = `agent_ver_${Date.now()}_${pIdx}_${Math.random().toString(36).slice(2, 6)}`;
+                const src = path.join(os.tmpdir(), `${tmpId}.cpp`);
+                const exe = path.join(os.tmpdir(), `${tmpId}.exe`);
+                fs.writeFileSync(src, cp.referenceCode, 'utf-8');
+                const comp = spawnSync('g++', ['-std=c++17', '-O2', src, '-o', exe], { timeout: 10000, encoding: 'utf-8' });
+                try { fs.unlinkSync(src); } catch (_) {}
+                if (comp.status !== 0 || comp.error) {
+                  verifyErr = `Problem ${pIdx + 1} compile error: ${comp.stderr || 'Compilation error'}`;
+                  try { fs.unlinkSync(exe); } catch (_) {}
+                  break;
+                }
+
+                let allOk = true;
+                const verifyList = [...cp.publicTestCases, ...cp.hiddenTestCases];
+                const verifiedOutputs: string[] = [];
+                for (const tc of verifyList) {
+                  const rr = spawnSync(exe, [], { input: normalizeStdin(tc.input), timeout: 3000, encoding: 'utf-8' });
+                  if (rr.status !== 0) {
+                    allOk = false;
+                    break;
+                  }
+                  verifiedOutputs.push(normalizeOutput(rr.stdout) || normalizeOutput(tc.expectedOutput));
+                }
+                try { fs.unlinkSync(exe); } catch (_) {}
+                if (!allOk) {
+                  verifyErr = `Problem ${pIdx + 1} runtime failure on generated test case`;
+                  break;
+                }
+                const pubLen = cp.publicTestCases.length;
+                cp.publicTestCases = cp.publicTestCases.map((tc: any, i: number) => ({ input: tc.input, expectedOutput: verifiedOutputs[i] }));
+                cp.hiddenTestCases = cp.hiddenTestCases.map((tc: any, i: number) => ({ input: tc.input, expectedOutput: verifiedOutputs[pubLen + i] }));
+              }
+
+              if (verifyErr) {
+                retryErr = verifyErr;
+                lastFailureReason = verifyErr;
+                continue;
+              }
+
+              bundle.codingProblems = cpList.slice(0, 2);
+              res.end(JSON.stringify({ available: true, modelUsed: usedModelName, bundle }));
+              return;
+            }
+            res.end(JSON.stringify({ available: false, reason: lastFailureReason }));
+          } catch (err: any) {
+            res.end(JSON.stringify({ available: false, reason: err?.message || 'Agent middleware error' }));
+          }
+        });
+      });
+
+      // 3. Local Dev DoubtTrace AI Reviewer Endpoint: /api/agent/review
+      server.middlewares.use('/api/agent/review', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'Method Not Allowed' }));
+          return;
+        }
+        let body = '';
+        req.on('data', (chunk) => { body += chunk; });
+        req.on('end', async () => {
+          res.setHeader('Content-Type', 'application/json');
+          const apiKey = (serverEnv.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim();
+          if (!apiKey) {
+            res.end(JSON.stringify({ available: false }));
+            return;
+          }
+          try {
+            const preferredModel = (serverEnv.GEMINI_MODEL || process.env.GEMINI_MODEL || '').trim();
+            const payload = JSON.parse(body || '{}');
+            const callRes = await postGeminiWithFallback(preferredModel, apiKey, {
+              systemInstruction: {
+                parts: [{
+                  text: 'You are the DoubtTrace C++ & Algorithms Reviewer. Return strictly JSON: {"codingReviewNotes":["..."],"descriptiveScoreOutOf10":0,"matchedConcepts":["..."],"missingConcepts":["..."],"descriptiveFeedback":"..."}.'
+                }]
+              },
+              contents: [{ role: 'user', parts: [{ text: JSON.stringify(payload) }] }],
+              generationConfig: {
+                responseMimeType: 'application/json',
+                temperature: 0.2,
+                maxOutputTokens: 900
+              }
+            });
+            if (!callRes.ok) {
+              res.end(JSON.stringify({ available: false }));
+              return;
+            }
+            const json = callRes.json;
+            const txt = extractGeminiJsonText(json);
+            if (!txt) {
+              res.end(JSON.stringify({ available: false }));
+              return;
+            }
+            res.end(JSON.stringify({ available: true, modelUsed: callRes.modelUsed, review: JSON.parse(txt) }));
+          } catch {
+            res.end(JSON.stringify({ available: false }));
+          }
+        });
+      });
     }
   };
 }
 
-export default defineConfig({
-  plugins: [react(), cppCompilerBackendPlugin()],
-  server: {
-    port: 3000,
-    open: false
-  }
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  return {
+    plugins: [react(), cppCompilerBackendPlugin(env)],
+    server: {
+      port: 3000,
+      open: false
+    }
+  };
 });

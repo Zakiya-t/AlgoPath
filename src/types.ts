@@ -53,6 +53,8 @@ export interface AssessmentRecord {
   topicId?: string;
   topicName?: string;
   completedAt?: string;
+  mistakeItems?: MistakeVaultItem[];
+  resolvedQuestionPrompts?: string[];
 }
 
 export interface SkillRadarData {
@@ -88,6 +90,7 @@ export interface ActivityDay {
   dayName: string;
   date: string;
   hoursSpent: number;
+  activeMinutes?: number;
   submissionsCount: number;
   hasActivity: boolean;
 }
@@ -245,6 +248,14 @@ export interface OnboardingProfile {
   completedAt: string;
 }
 
+export interface CalibrationLockState {
+  isCalibrated: boolean;
+  hasRealProgress: boolean;
+  isLocked: boolean;
+  canGraceEdit: boolean;
+  lockReason: string | null;
+}
+
 export interface StudentDashboardData {
   studentId: string;
   name: string;
@@ -267,6 +278,38 @@ export interface StudentDashboardData {
   xpToNextLevel: number;        // e.g. 100
   coins: number;                // AlgoTokens milestone credits
   rewardedActionKeys?: string[]; // Prevents duplicate XP/Token farming on same item
+  completedNoteIds?: string[];   // Per-user persisted completed note IDs
+  solvedProblemIds?: string[];   // Per-user persisted solved problem IDs
+  personalNotes?: PersonalNote[];
+  mistakeVault?: MistakeVaultItem[];
+  savedQuestions?: SavedQuestionItem[];
+  preferences?: Record<string, any>;
+  topicPracticeProgress?: Record<
+    string,
+    {
+      submitted: Record<string, boolean>;
+      answers: Record<string, string>;
+      ratings: Record<string, 'got_it' | 'review'>;
+      attempts?: number;
+      publishedSubmitted?: Record<string, boolean>;
+      publishedRatings?: Record<string, 'got_it' | 'review'>;
+      lastAttemptedCount?: number;
+      lastCorrectCount?: number;
+      lastWrongCount?: number;
+      lastScorePct?: number;
+      lastFinishedAt?: string;
+      attemptHistory?: {
+        attemptNumber: number;
+        attemptedCount: number;
+        correctCount: number;
+        wrongCount: number;
+        totalQuestions: number;
+        scorePct: number;
+        finishedAt: string;
+      }[];
+      needsFreshDraftOnReenter?: boolean;
+    }
+  >;
 
   // SEPARATE DIMENSIONS (Core Architecture Rule: Do not mix Theory and Coding)
   overallMasteryScore: number;     // 0 - 100 (Weighted composite)

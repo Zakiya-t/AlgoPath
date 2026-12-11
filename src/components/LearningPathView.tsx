@@ -13,24 +13,34 @@ import {
   XCircle,
   Zap,
   Clock,
-  Download
+  Download,
+  Lock
 } from 'lucide-react';
+import { NodeProgressSnapshot } from '../data/conceptMapGraph';
 import { loadTopicPracticeStore } from './TopicPracticeTest';
+import { loadCompletedNotes, saveCompletedNotes } from '../services/userStorage';
 
 interface LearningPathViewProps {
   initialNoteId?: string;
   initialConceptId?: string | null;
   noteNavNonce?: number;
+  nodeProgress?: Record<string, NodeProgressSnapshot>;
+  bookmarkedNoteIds?: string[];
+  onToggleBookmarkNote?: (noteId: string) => void;
   onStartEvaluation: (topicId: string, mode?: 'practice' | 'evaluation') => void;
   onNavigateTab?: (tab: any) => void;
-  onNoteCompleted?: (noteId: string) => void;
+  onNoteCompleted?: (noteId: string, isCompleted?: boolean) => void;
 }
 
 export const LearningPathView: React.FC<LearningPathViewProps> = ({
   initialNoteId = 'F01',
   initialConceptId = null,
   noteNavNonce = 0,
+  nodeProgress,
+  bookmarkedNoteIds,
+  onToggleBookmarkNote,
   onStartEvaluation,
+  onNavigateTab,
   onNoteCompleted
 }) => {
   // Navigation Mode: 'catalog' (all modules overview) or 'reader' (inside a single full note)
@@ -42,15 +52,26 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
     initialConceptId
   );
   const [activeCategory, setActiveCategory] = useState<'all' | ModuleId>('all');
-  const [bookmarkedNotes, setBookmarkedNotes] = useState<Record<string, boolean>>({});
-  const [completedNotes, setCompletedNotes] = useState<Record<string, boolean>>(() => {
-    try {
-      const saved = localStorage.getItem('algopath_completed_notes_v1');
-      if (saved) return JSON.parse(saved);
-    } catch (_) {}
-    return {};
-  });
+  const [localBookmarks, setLocalBookmarks] = useState<Record<string, boolean>>({});
+  const bookmarkedNotes = useMemo(() => {
+    if (Array.isArray(bookmarkedNoteIds)) {
+      const map: Record<string, boolean> = {};
+      bookmarkedNoteIds.forEach((id) => {
+        map[id] = true;
+      });
+      return map;
+    }
+    return localBookmarks;
+  }, [bookmarkedNoteIds, localBookmarks]);
+  const [completedNotes, setCompletedNotes] = useState<Record<string, boolean>>(() =>
+    loadCompletedNotes()
+  );
   const [purposeExpanded, setPurposeExpanded] = useState(false);
+
+  // Sync completed notes whenever scoped DB dashboard data hydrates or updates
+  useEffect(() => {
+    setCompletedNotes(loadCompletedNotes());
+  }, [nodeProgress]);
 
   useEffect(() => {
     if (noteNavNonce > 0) {
@@ -111,24 +132,25 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
   });
 
   const toggleBookmark = (id: string) => {
-    setBookmarkedNotes((prev) => ({ ...prev, [id]: !prev[id] }));
+    if (onToggleBookmarkNote) {
+      onToggleBookmarkNote(id);
+    } else {
+      setLocalBookmarks((prev) => ({ ...prev, [id]: !prev[id] }));
+    }
   };
 
   const toggleComplete = (id: string) => {
     const willBeDone = !completedNotes[id];
     setCompletedNotes((prev) => {
       const next = { ...prev, [id]: !prev[id] };
-      try {
-        localStorage.setItem('algopath_completed_notes_v1', JSON.stringify(next));
-      } catch (_) {}
+      saveCompletedNotes(next);
       return next;
     });
-    if (willBeDone) {
-      onNoteCompleted?.(id);
-    }
+    onNoteCompleted?.(id, willBeDone);
   };
 
   const handleOpenNote = (noteId: string) => {
+    if (nodeProgress?.[noteId]?.accessState === 'locked') return;
     setSelectedNoteId(noteId);
     setHighlightedConceptId(null);
     setViewMode('reader');
@@ -212,23 +234,31 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
             {filteredNotes.map((note) => {
               const isDone = completedNotes[note.id];
               const isFundamental = note.category === 'fundamental';
+              const isLocked = nodeProgress?.[note.id]?.accessState === 'locked';
+              const missingPrereqs = nodeProgress?.[note.id]?.missingPrereqsLabel;
 
               return (
                 <div
                   key={note.id}
-                  onClick={() => handleOpenNote(note.id)}
-                  className={`cursor-pointer transition-all duration-300 group ${isFundamental ? 'lightning-border-emerald' : 'lightning-border-cyan'
-                    }`}
+                  onClick={() => !isLocked && handleOpenNote(note.id)}
+                  className={`transition-all duration-300 ${
+                    isLocked
+                      ? 'opacity-65 cursor-not-allowed rounded-3xl border-2 border-slate-200 bg-slate-50'
+                      : `cursor-pointer group ${isFundamental ? 'lightning-border-emerald' : 'lightning-border-cyan'}`
+                  }`}
                 >
-                  <div className="lightning-inner p-6 space-y-4 flex flex-col justify-between h-full group-hover:scale-[1.01] transition-transform">
+                  <div className={`${isLocked ? 'bg-transparent' : 'lightning-inner group-hover:scale-[1.01]'} p-6 space-y-4 flex flex-col justify-between h-full transition-transform`}>
 
                     <div className="space-y-3">
                       {/* Top Pill Row */}
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className={`text-xs font-mono font-black px-2.5 py-1 rounded-lg border ${isFundamental
-                            ? 'bg-emerald-100 text-emerald-950 border-emerald-300'
-                            : 'bg-cyan-100 text-cyan-950 border-cyan-300'
+                          <span className={`text-xs font-mono font-black px-2.5 py-1 rounded-lg border ${
+                            isLocked
+                              ? 'bg-slate-200 text-slate-600 border-slate-300'
+                              : isFundamental
+                                ? 'bg-emerald-100 text-emerald-950 border-emerald-300'
+                                : 'bg-cyan-100 text-cyan-950 border-cyan-300'
                             }`}>
                             NOTE {note.id}
                           </span>
@@ -238,21 +268,28 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                           </span>
                         </div>
 
-                        {isDone && (
+                        {isLocked ? (
+                          <span className="text-[10px] font-mono font-black bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <Lock className="w-3 h-3 text-amber-700" />
+                            Locked
+                          </span>
+                        ) : isDone ? (
                           <span className="text-[10px] font-mono font-black bg-emerald-100 text-emerald-900 border border-emerald-300 px-2 py-0.5 rounded-full flex items-center gap-1">
                             <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                             Mastered
                           </span>
-                        )}
+                        ) : null}
                       </div>
 
                       {/* Title & Subtitle */}
                       <div>
-                        <h3 className="text-lg font-black text-slate-950 group-hover:text-emerald-700 transition-colors">
+                        <h3 className={`text-lg font-black transition-colors ${isLocked ? 'text-slate-600' : 'text-slate-950 group-hover:text-emerald-700'}`}>
                           {note.title}
                         </h3>
                         <p className="text-xs text-slate-700 font-semibold line-clamp-2 mt-1 leading-relaxed">
-                          {note.subtitle}
+                          {isLocked
+                            ? `Locked — Pass ≥80% evaluation on: ${missingPrereqs || 'Prerequisites'}`
+                            : note.subtitle}
                         </p>
                       </div>
 
@@ -276,10 +313,17 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
 
                     {/* Bottom Action CTA */}
                     <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-black">
-                      <span className="text-emerald-700 group-hover:text-emerald-800 flex items-center gap-1.5">
-                        <span>Read Complete Notes</span>
-                        <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
-                      </span>
+                      {isLocked ? (
+                        <span className="text-slate-500 flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Complete prerequisites first</span>
+                        </span>
+                      ) : (
+                        <span className="text-emerald-700 group-hover:text-emerald-800 flex items-center gap-1.5">
+                          <span>Read Complete Notes</span>
+                          <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+                        </span>
+                      )}
                       <span className="text-[10px] font-mono text-slate-500 uppercase">
                         {note.level}
                       </span>
@@ -294,10 +338,57 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
         </div>
       )}
 
+      {viewMode === 'reader' && nodeProgress?.[activeNote.id]?.accessState === 'locked' && (
+        <div className="flex-1 py-12 px-4 sm:px-10 max-w-2xl mx-auto w-full">
+          <div className="bg-white rounded-3xl border-2 border-slate-200 p-8 text-center space-y-4 shadow-md">
+            <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
+              <Lock className="w-7 h-7" />
+            </div>
+            <h2 className="text-xl font-black text-slate-900">
+              {activeNote.id}: {activeNote.title} is Locked
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Pass &ge;80% Graded Evaluation on{' '}
+              <strong>{nodeProgress[activeNote.id]?.missingPrereqsLabel || 'prerequisites'}</strong> to unlock these notes
+              {nodeProgress[activeNote.id]?.canChallengeUnlock
+                ? ', or pass the ≥80% Test-Out Challenge to skip directly into this branch.'
+                : '.'}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setViewMode('catalog')}
+                className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+              >
+                Back to All Notes
+              </button>
+              {nodeProgress[activeNote.id]?.canChallengeUnlock && (
+                <button
+                  type="button"
+                  onClick={() => onStartEvaluation(activeNote.id, 'evaluation')}
+                  className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  Take Test-Out Challenge (&ge;80%)
+                </button>
+              )}
+              {onNavigateTab && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('concept-maps')}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold cursor-pointer"
+                >
+                  View Concept Map
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* =====================================================================
           2. VIEW B: INSIDE THAT NOTE FULL (When viewMode === 'reader')
           ===================================================================== */}
-      {viewMode === 'reader' && (
+      {viewMode === 'reader' && nodeProgress?.[activeNote.id]?.accessState !== 'locked' && (
         <div className="flex-1 py-8 px-4 sm:px-10 max-w-5xl mx-auto w-full space-y-8 font-sans text-slate-800 animate-in fade-in duration-200">
 
           {/* Top In-page Action Strip */}
@@ -324,9 +415,21 @@ export const LearningPathView: React.FC<LearningPathViewProps> = ({
                     }`}
                 />
                 <span className="hidden sm:inline">
-                  {bookmarkedNotes[activeNote.id] ? 'Saved' : 'Bookmark'}
+                  {bookmarkedNotes[activeNote.id] ? 'Saved to My Space' : 'Save Note'}
                 </span>
               </button>
+
+              {bookmarkedNotes[activeNote.id] && onNavigateTab && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('my-space')}
+                  className="px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-bold cursor-pointer hidden md:inline-flex items-center gap-1"
+                  title="Open this saved note in My Space"
+                >
+                  <span>Go to My Space</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
 
               <button
                 onClick={() => toggleComplete(activeNote.id)}

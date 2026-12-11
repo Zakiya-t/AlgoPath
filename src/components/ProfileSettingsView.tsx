@@ -29,7 +29,10 @@ import {
   Zap
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
-import { saveStudentDashboardData } from '../services/learnerEngine';
+import {
+  getCalibrationLockState,
+  saveStudentDashboardData
+} from '../services/learnerEngine';
 
 interface ProfileSettingsViewProps {
   user: StudentProfile;
@@ -42,8 +45,6 @@ interface ProfileSettingsViewProps {
 }
 
 type SettingsSection = 'profile' | 'pro' | 'system' | 'notifications' | 'security' | 'data';
-
-const SETTINGS_STORAGE_KEY = 'traceon_system_preferences_v2';
 
 export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   user,
@@ -123,48 +124,42 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
   const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<boolean>(false);
 
-  // Load preferences from localStorage on mount
+  // Load preferences directly from DB-backed dashboardData.preferences
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
-      if (saved) {
-        const p = JSON.parse(saved);
-        if (p.handle) setHandle(p.handle);
-        if (p.phone) setPhone(p.phone);
-        if (p.college) setCollege(p.college);
-        if (p.degree) setDegree(p.degree);
-        if (p.gradYear) setGradYear(p.gradYear);
-        if (p.targetRole) setTargetRole(p.targetRole);
-        if (p.location) setLocation(p.location);
-        if (p.bio) setBio(p.bio);
-        if (p.github) setGithub(p.github);
-        if (p.leetcode) setLeetcode(p.leetcode);
-        if (p.linkedin) setLinkedin(p.linkedin);
-        if (p.website) setWebsite(p.website);
-        if (typeof p.isPublicProfile === 'boolean') setIsPublicProfile(p.isPublicProfile);
-        if (typeof p.isProMember === 'boolean') setIsProMember(p.isProMember);
-        if (p.cppStandard) setCppStandard(p.cppStandard);
-        if (p.compilerFlags) setCompilerFlags(p.compilerFlags);
-        if (p.editorTheme) setEditorTheme(p.editorTheme);
-        if (p.fontFamily) setFontFamily(p.fontFamily);
-        if (p.fontSize) setFontSize(p.fontSize);
-        if (p.tabSize) setTabSize(p.tabSize);
-        if (p.keybinding) setKeybinding(p.keybinding);
-        if (p.byteRepresentation) setByteRepresentation(p.byteRepresentation);
-        if (p.visualizerSpeed) setVisualizerSpeed(p.visualizerSpeed);
-        if (typeof p.autoRunVisualizer === 'boolean') setAutoRunVisualizer(p.autoRunVisualizer);
-        if (typeof p.bracketMatching === 'boolean') setBracketMatching(p.bracketMatching);
-        if (typeof p.streakProtectionReminder === 'boolean') setStreakProtectionReminder(p.streakProtectionReminder);
-        if (typeof p.dailyProblemAlert === 'boolean') setDailyProblemAlert(p.dailyProblemAlert);
-        if (typeof p.soundEffects === 'boolean') setSoundEffects(p.soundEffects);
-        if (typeof p.weeklyDigest === 'boolean') setWeeklyDigest(p.weeklyDigest);
-        if (typeof p.assessmentEmail === 'boolean') setAssessmentEmail(p.assessmentEmail);
-        if (typeof p.twoFactorEnabled === 'boolean') setTwoFactorEnabled(p.twoFactorEnabled);
-      }
-    } catch {
-      // defaults
-    }
-  }, []);
+    const p = dashboardData?.preferences;
+    if (!p || typeof p !== 'object') return;
+    if (p.handle) setHandle(p.handle);
+    if (p.phone) setPhone(p.phone);
+    if (p.college) setCollege(p.college);
+    if (p.degree) setDegree(p.degree);
+    if (p.gradYear) setGradYear(p.gradYear);
+    if (p.targetRole) setTargetRole(p.targetRole);
+    if (p.location) setLocation(p.location);
+    if (p.bio) setBio(p.bio);
+    if (p.github) setGithub(p.github);
+    if (p.leetcode) setLeetcode(p.leetcode);
+    if (p.linkedin) setLinkedin(p.linkedin);
+    if (p.website) setWebsite(p.website);
+    if (typeof p.isPublicProfile === 'boolean') setIsPublicProfile(p.isPublicProfile);
+    if (typeof p.isProMember === 'boolean') setIsProMember(p.isProMember);
+    if (p.cppStandard) setCppStandard(p.cppStandard);
+    if (p.compilerFlags) setCompilerFlags(p.compilerFlags);
+    if (p.editorTheme) setEditorTheme(p.editorTheme);
+    if (p.fontFamily) setFontFamily(p.fontFamily);
+    if (p.fontSize) setFontSize(p.fontSize);
+    if (p.tabSize) setTabSize(p.tabSize);
+    if (p.keybinding) setKeybinding(p.keybinding);
+    if (p.byteRepresentation) setByteRepresentation(p.byteRepresentation);
+    if (p.visualizerSpeed) setVisualizerSpeed(p.visualizerSpeed);
+    if (typeof p.autoRunVisualizer === 'boolean') setAutoRunVisualizer(p.autoRunVisualizer);
+    if (typeof p.bracketMatching === 'boolean') setBracketMatching(p.bracketMatching);
+    if (typeof p.streakProtectionReminder === 'boolean') setStreakProtectionReminder(p.streakProtectionReminder);
+    if (typeof p.dailyProblemAlert === 'boolean') setDailyProblemAlert(p.dailyProblemAlert);
+    if (typeof p.soundEffects === 'boolean') setSoundEffects(p.soundEffects);
+    if (typeof p.weeklyDigest === 'boolean') setWeeklyDigest(p.weeklyDigest);
+    if (typeof p.assessmentEmail === 'boolean') setAssessmentEmail(p.assessmentEmail);
+    if (typeof p.twoFactorEnabled === 'boolean') setTwoFactorEnabled(p.twoFactorEnabled);
+  }, [dashboardData?.preferences]);
 
   const handleSaveAllSettings = async () => {
     // 1. Update Student Profile
@@ -174,8 +169,9 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
     };
     onUpdateUser(updatedUser);
 
-    // 2. Persist preferences
+    // 2. Persist preferences (preserving non-form keys like bookmarkedNoteIds)
     const preferencesBundle = {
+      ...(dashboardData?.preferences || {}),
       handle,
       phone,
       college,
@@ -208,22 +204,26 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
       assessmentEmail,
       twoFactorEnabled
     };
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(preferencesBundle));
+    // 2. Persist preferences directly to Supabase DB via dashboardData (single atomic write)
+    if (dashboardData) {
+      const nextDashboard: StudentDashboardData = {
+        ...dashboardData,
+        name,
+        preferences: preferencesBundle
+      };
+      onUpdateDashboardData(nextDashboard);
 
-    // 3. Cloud Sync to Supabase
-    if (isSupabaseConfigured && supabase && dashboardData) {
-      try {
-        setIsCloudSyncing(true);
-        await saveStudentDashboardData({
-          ...dashboardData,
-          name
-        });
-        setCloudSyncSuccess(true);
-        setTimeout(() => setCloudSyncSuccess(false), 3000);
-      } catch (err) {
-        console.warn('Cloud sync on settings save:', err);
-      } finally {
-        setIsCloudSyncing(false);
+      if (isSupabaseConfigured && supabase) {
+        try {
+          setIsCloudSyncing(true);
+          await saveStudentDashboardData(nextDashboard);
+          setCloudSyncSuccess(true);
+          setTimeout(() => setCloudSyncSuccess(false), 3000);
+        } catch (err) {
+          console.warn('Cloud sync on settings save:', err);
+        } finally {
+          setIsCloudSyncing(false);
+        }
       }
     }
 
@@ -275,6 +275,11 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
 
   const handleConfirmResetBaseline = () => {
     if (!dashboardData) return;
+    if (getCalibrationLockState(dashboardData).isLocked) {
+      setShowResetConfirm(false);
+      onOpenLevelModal();
+      return;
+    }
     const resetData: StudentDashboardData = {
       ...dashboardData,
       diagnosticCompleted: false,
@@ -1319,7 +1324,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                 </h3>
                 <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-mono space-y-1">
                   <div className="text-slate-800 font-bold">Current Device: Windows 11 • Chrome Browser</div>
-                  <div className="text-slate-500 text-[11px]">Database Provider: {isSupabaseConfigured ? 'Supabase PostgreSQL 15 (Online)' : 'Local Browser Engine'}</div>
+                  <div className="text-slate-500 text-[11px]">Workspace Sync: {isSupabaseConfigured ? 'Cloud Synced (Active)' : 'Offline Mode'}</div>
                   <div className="text-slate-500 text-[11px]">Account ID: {user.id}</div>
                 </div>
 
@@ -1342,13 +1347,13 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                     className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-mono text-xs font-bold transition-all shadow-xs flex items-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     <RotateCcw className={`w-3.5 h-3.5 ${isCloudSyncing ? 'animate-spin' : ''}`} />
-                    <span>{isCloudSyncing ? 'Syncing to Supabase...' : 'Backup Workspace to Supabase'}</span>
+                    <span>{isCloudSyncing ? 'Syncing Workspace...' : 'Sync Workspace Now'}</span>
                   </button>
 
                   {cloudSyncSuccess && (
                     <span className="text-xs font-mono text-emerald-700 font-bold flex items-center gap-1">
                       <Check className="w-3.5 h-3.5" />
-                      Synced with Supabase!
+                      Workspace Synced!
                     </span>
                   )}
                 </div>
@@ -1387,23 +1392,42 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
 
               {/* Recalibrate Starting Level */}
               <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-xs space-y-4">
-                <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
+                <div className="border-b border-slate-100 pb-3 flex items-center justify-between gap-4">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <RotateCcw className="w-4 h-4 text-amber-600" />
-                      <span>Recalibrate Diagnostic Baseline</span>
+                      {getCalibrationLockState(dashboardData).isLocked ? (
+                        <Lock className="w-4 h-4 text-amber-600" />
+                      ) : (
+                        <RotateCcw className="w-4 h-4 text-amber-600" />
+                      )}
+                      <span>
+                        {getCalibrationLockState(dashboardData).isLocked
+                          ? 'Starting Calibration Locked (Option A)'
+                          : 'Recalibrate Diagnostic Baseline'}
+                      </span>
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Reset your initial diagnostic tier so you can take the placement assessment fresh. Solved problems are preserved.
+                      {getCalibrationLockState(dashboardData).isLocked
+                        ? 'Baseline resets are locked after your initial setup. You can mark open topics for revision, or pass >=80% Test-Out Challenges on the Concept Map.'
+                        : 'Select your starting experience level once to unlock your initial personalized path.'}
                     </p>
                   </div>
 
-                  <button
-                    onClick={() => setShowResetConfirm(true)}
-                    className="px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-mono text-xs font-bold transition-all cursor-pointer"
-                  >
-                    Reset Baseline
-                  </button>
+                  {getCalibrationLockState(dashboardData).isLocked ? (
+                    <button
+                      onClick={onOpenLevelModal}
+                      className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-mono text-xs font-bold transition-all cursor-pointer shrink-0"
+                    >
+                      View Selected Level
+                    </button>
+                  ) : (
+                    <button
+                      onClick={onOpenLevelModal}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-mono text-xs font-bold transition-all cursor-pointer shrink-0"
+                    >
+                      Choose Starting Level
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1481,7 +1505,7 @@ export const ProfileSettingsView: React.FC<ProfileSettingsViewProps> = ({
                 Delete Account &amp; Progress?
               </h3>
               <p className="text-xs text-slate-500 leading-relaxed">
-                This will wipe your active session and local storage data. Are you sure you want to proceed?
+                This will sign you out and clear your active session state. Are you sure you want to proceed?
               </p>
             </div>
 

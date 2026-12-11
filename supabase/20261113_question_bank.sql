@@ -1,6 +1,9 @@
 -- =========================================================================
--- AlgoPath: Question Bank & Student Submissions Schema Migration
--- Atomic JSON Import Pipeline, Row Level Security, and Submission Tracking
+-- AlgoPath: Question Bank & Student Submissions Schema Migration (DDL + RLS)
+-- Single source of truth for the optional server-side coding bank/judge.
+-- Note: Currently the frontend reads problems from `src/data/placementQuestionBank.ts`
+-- and saves solved problem IDs on `public.profiles`.
+-- Seed rows live separately in `supabase/20261116_seed_60_placement_problems.sql`.
 -- =========================================================================
 
 create extension if not exists pgcrypto;
@@ -280,7 +283,7 @@ revoke all on function public.import_algopath_problem(jsonb) from public, anon, 
 grant execute on function public.import_algopath_problem(jsonb) to service_role;
 
 -- =========================================================================
--- Row Level Security (RLS) Policies
+-- Idempotent Row Level Security (RLS) Policies
 -- =========================================================================
 alter table public.coding_problems enable row level security;
 alter table public.problem_examples enable row level security;
@@ -291,10 +294,12 @@ alter table public.coding_submissions enable row level security;
 alter table public.student_problem_progress enable row level security;
 
 -- Students can read published problems, examples, and hints
+drop policy if exists "Allow read published problems" on public.coding_problems;
 create policy "Allow read published problems"
 on public.coding_problems for select to public, authenticated
 using (published = true);
 
+drop policy if exists "Allow read published problem examples" on public.problem_examples;
 create policy "Allow read published problem examples"
 on public.problem_examples for select to public, authenticated
 using (
@@ -304,6 +309,7 @@ using (
     )
 );
 
+drop policy if exists "Allow read published problem hints" on public.problem_hints;
 create policy "Allow read published problem hints"
 on public.problem_hints for select to public, authenticated
 using (
@@ -313,30 +319,37 @@ using (
     )
 );
 
--- Public test cases can be viewed by students; hidden test cases are hidden
+-- Public test cases can be viewed by students; hidden test cases stay restricted
+drop policy if exists "Allow students to view public test cases only" on public.problem_test_cases;
 create policy "Allow students to view public test cases only"
 on public.problem_test_cases for select to public, authenticated
 using (visibility = 'public');
 
--- Submissions: Students can view and insert their own submissions
+-- Submissions: Authenticated students can only view and insert their own submissions
+drop policy if exists "Allow students to view own submissions" on public.coding_submissions;
 create policy "Allow students to view own submissions"
-on public.coding_submissions for select to public, authenticated
-using (true);
+on public.coding_submissions for select to authenticated
+using (auth.uid()::text = student_id);
 
+drop policy if exists "Allow students to insert submissions" on public.coding_submissions;
 create policy "Allow students to insert submissions"
-on public.coding_submissions for insert to public, authenticated
-with check (true);
+on public.coding_submissions for insert to authenticated
+with check (auth.uid()::text = student_id);
 
--- Progress: Students can view and update own progress
+-- Progress: Authenticated students can only view, insert, and update their own progress
+drop policy if exists "Allow students to view own progress" on public.student_problem_progress;
 create policy "Allow students to view own progress"
-on public.student_problem_progress for select to public, authenticated
-using (true);
+on public.student_problem_progress for select to authenticated
+using (auth.uid()::text = student_id);
 
+drop policy if exists "Allow students to upsert own progress" on public.student_problem_progress;
 create policy "Allow students to upsert own progress"
-on public.student_problem_progress for insert to public, authenticated
-with check (true);
+on public.student_problem_progress for insert to authenticated
+with check (auth.uid()::text = student_id);
 
+drop policy if exists "Allow students to update own progress" on public.student_problem_progress;
 create policy "Allow students to update own progress"
-on public.student_problem_progress for update to public, authenticated
-using (true);
+on public.student_problem_progress for update to authenticated
+using (auth.uid()::text = student_id)
+with check (auth.uid()::text = student_id);
 

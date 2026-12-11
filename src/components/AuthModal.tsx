@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
-import { AuthMode } from '../types';
+import { AuthMode, StudentProfile } from '../types';
 import { authService } from '../services/authStore';
-import { isSupabaseConfigured } from '../services/supabase';
 import {
   X,
   Github,
@@ -17,7 +16,7 @@ import {
 interface AuthModalProps {
   mode: AuthMode;
   onClose: () => void;
-  onAuthSuccess: (user: { email: string; name: string }) => void;
+  onAuthSuccess: (user: { id?: string; email: string; name: string; profile?: StudentProfile }) => void;
   onSwitchMode: (newMode: 'signin' | 'signup') => void;
 }
 
@@ -49,14 +48,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       if (isSignUp) {
         const profile = await authService.signUp(email, password, fullName);
         onAuthSuccess({
+          id: profile.id,
           email: profile.email,
-          name: profile.name
+          name: profile.name,
+          profile
         });
       } else {
         const profile = await authService.signIn(email, password);
         onAuthSuccess({
+          id: profile.id,
           email: profile.email,
-          name: profile.name
+          name: profile.name,
+          profile
         });
       }
       onClose();
@@ -75,8 +78,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const profile = await authService.signInWithOAuth(provider);
       if (profile) {
         onAuthSuccess({
+          id: profile.id,
           email: profile.email,
-          name: profile.name
+          name: profile.name,
+          profile
         });
         onClose();
       }
@@ -281,11 +286,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* Feature Trust */}
         <div className="pt-2 text-center text-[11px] text-slate-500 flex items-center justify-center gap-2 font-medium">
           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-          <span>
-            {isSupabaseConfigured
-              ? 'Connected to Supabase PostgreSQL'
-              : 'Free access to 5 Linear Data Structure modules'}
-          </span>
+          <span>Free access to C++ &amp; Linear DSA mastery tracks</span>
         </div>
 
       </div>

@@ -1,8 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   StudentDashboardData,
   NavigationTab,
-  SkillRadarData,
   ActivityDay,
   OnboardingConfidence,
   OnboardingLevel
@@ -23,8 +22,32 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { OnboardingLevelModal } from './OnboardingLevelModal';
-import { computeAllNodeProgress } from '../data/conceptMapGraph';
-import { loadTopicPracticeStore } from './TopicPracticeTest';
+import {
+  computeAllNodeProgress,
+  getNodeModuleInfo,
+  NODE_TITLES
+} from '../data/conceptMapGraph';
+import {
+  computeProgressedLevel,
+  getCalibrationLockState,
+  syncWeeklyActivityWindow
+} from '../services/learnerEngine';
+import {
+  loadCompletedNotes,
+  loadSolvedProblemIds,
+  loadTopicPracticeScoped
+} from '../services/userStorage';
+import {
+  fetchAllStudentSubmissions,
+  fetchPublishedProblems,
+  CodingSubmissionRow
+} from '../services/questionBankService';
+import { PLACEMENT_QUESTION_BANK, PlacementProblem } from '../data/placementQuestionBank';
+import {
+  buildSkillMapSnapshot,
+  SkillMapSnapshot
+} from '../services/skillMapEngine';
+import { analyzeCppComplexity } from '../utils/cppComplexityAnalyzer';
 
 interface DashboardViewProps {
   data: StudentDashboardData;
@@ -34,466 +57,604 @@ interface DashboardViewProps {
     selectedTopics: string[];
     confidenceByTopic: Record<string, OnboardingConfidence>;
   }) => void;
+  onDowngradeTopics?: (revisionTopicIds: string[]) => void;
   onResetLevel?: () => void;
   isOpenChooseLevel?: boolean;
   onCloseChooseLevel?: () => void;
 }
 
 // =========================================================================
-// 1. SKILL RADAR (SPIDER-WEB) COMPONENT
+// 1. 3D SPIDER-WEB SKILL & PATTERN MAP
 // =========================================================================
-const SkillRadarChart: React.FC<{ skills?: SkillRadarData }> = ({ skills }) => {
-  const size = 320;
-  const center = size / 2;
-  const radius = 105;
+const SkillPatternMapPanel: React.FC<{
+  snapshot: SkillMapSnapshot;
+}> = ({ snapshot }) => {
+  const [hoveredSkillId, setHoveredSkillId] = useState<string | null>(null);
 
-  const safeSkills = skills || { foundations: 0, arrays: 0, linkedLists: 0, stacks: 0, queues: 0 };
+  const nodes = snapshot.nodes;
+  const focusedId = hoveredSkillId;
+  const focusedNode = focusedId ? nodes.find((n) => n.id === focusedId) || null : null;
 
-  const categories = [
-    { key: 'foundations', label: 'Foundations', value: safeSkills.foundations || 0 },
-    { key: 'arrays', label: 'Arrays', value: safeSkills.arrays || 0 },
-    { key: 'linkedLists', label: 'Linked Lists', value: safeSkills.linkedLists || 0 },
-    { key: 'stacks', label: 'Stacks', value: safeSkills.stacks || 0 },
-    { key: 'queues', label: 'Queues', value: safeSkills.queues || 0 }
-  ];
+  // 3D-tilted Spider Web Geometry (elliptical Y-compression creates isometric depth)
+  const width = 410;
+  const height = 296;
+  const cx = width / 2;
+  const cy = 148;
+  const rx = 114;
+  const ry = 88;
+  const totalAxes = nodes.length;
+  const angleStep = (Math.PI * 2) / Math.max(1, totalAxes);
 
-  const totalPoints = categories.length;
-  const angleStep = (Math.PI * 2) / totalPoints;
-
-  // Grid concentric rings (20%, 40%, 60%, 80%, 100%)
-  const gridLevels = [0.2, 0.4, 0.6, 0.8, 1.0];
-
-  const getCoordinates = (angle: number, distance: number) => {
-    const adjustedAngle = angle - Math.PI / 2;
+  const getWebPoint = (idx: number, ratio: number, zDrop = 0) => {
+    const angle = idx * angleStep - Math.PI / 2;
     return {
-      x: center + distance * Math.cos(adjustedAngle),
-      y: center + distance * Math.sin(adjustedAngle)
+      x: cx + rx * ratio * Math.cos(angle),
+      y: cy + zDrop + ry * ratio * Math.sin(angle)
     };
   };
 
-  const gridPolygons = gridLevels.map((lvl) => {
-    return categories
-      .map((_, i) => {
-        const pt = getCoordinates(i * angleStep, radius * lvl);
-        return `${pt.x},${pt.y}`;
-      })
-      .join(' ');
-  });
+  // True 0% rests at exact center (0), while >0% gets minimum visibility above center hub
+  const toEarnedRatio = (pct: number) => (pct > 0 ? 0.14 + (pct / 100) * 0.86 : 0);
+  const toBaselineRatio = (pct: number) => (pct > 0 ? Math.min(1, pct / 100) : 0);
 
-  const hasAnyScore = categories.some((c) => c.value > 0);
-  const dataPoints = categories.map((cat, i) => {
-    const valPercent = hasAnyScore ? Math.max(8, cat.value) / 100 : 0.08;
-    return getCoordinates(i * angleStep, radius * valPercent);
-  });
-  const dataPolygonString = dataPoints.map((pt) => `${pt.x},${pt.y}`).join(' ');
+  const depthRings = [
+    { ratio: 1.0, label: '100%', zDrop: 10, fill: 'rgba(241, 245, 249, 0.50)', stroke: '#CBD5E1', dash: '0' },
+    { ratio: 0.75, label: '75%', zDrop: 7, fill: 'rgba(248, 250, 252, 0.60)', stroke: '#DCE4EE', dash: '2,2' },
+    { ratio: 0.5, label: '50%', zDrop: 4, fill: 'rgba(241, 245, 249, 0.55)', stroke: '#DCE4EE', dash: '2,2' },
+    { ratio: 0.25, label: '25%', zDrop: 1, fill: 'rgba(255, 255, 255, 0.80)', stroke: '#CBD5E1', dash: '2,2' }
+  ];
 
-  const avgSkillScore = Math.round(
-    (safeSkills.foundations + safeSkills.arrays + safeSkills.linkedLists + safeSkills.stacks + safeSkills.queues) / 5
-  );
+  const hasAnyProgress = nodes.some((n) => n.percentage > 0);
+  const activeVertices = nodes.map((n, i) => getWebPoint(i, toEarnedRatio(n.percentage), 0));
+  const activeShadowVertices = nodes.map((n, i) => getWebPoint(i, toEarnedRatio(n.percentage), 10));
+  const baselineVertices = nodes.map((n, i) => getWebPoint(i, toBaselineRatio(n.baselinePercentage), 2));
+
+  const activePoly = activeVertices.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const shadowPoly = activeShadowVertices.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const baselinePoly = baselineVertices.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
 
   return (
-    <div className="flex flex-col items-center justify-between h-full space-y-4">
-      {/* Top Spider-Web Subheader */}
-      <div className="flex items-center justify-between w-full text-xs font-mono px-1">
-        <span className="text-slate-500 font-bold">5-Pillar Proficiency Mapping</span>
-        <span className="text-emerald-800 font-black bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-          Avg {avgSkillScore}%
-        </span>
+    <div className="flex flex-col justify-between h-full space-y-3">
+      {/* Subheader: Real Accumulated Gains + Clear Legend */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-slate-800 font-black">
+            {snapshot.activeSkillsCount}/{nodes.length} Active
+          </span>
+          <span className="text-slate-300">&bull;</span>
+          <span className="text-emerald-700 font-bold">
+            {snapshot.totalCodingSolved} Solved
+          </span>
+          <span className="text-slate-300">&bull;</span>
+          <span className="text-cyan-700 font-bold">
+            {snapshot.totalNotesDone} Notes
+          </span>
+          <span className="text-slate-300">&bull;</span>
+          <span className="text-indigo-700 font-bold">
+            {snapshot.totalEvalsMastered} Verified
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2.5 text-[10px] font-bold">
+          <span className="inline-flex items-center gap-1 text-emerald-700">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
+            Earned ({snapshot.avgScore}%)
+          </span>
+          {snapshot.hasBaseline && (
+            <span className="inline-flex items-center gap-1 text-amber-700">
+              <span className="w-3 border-t-2 border-dashed border-amber-500 inline-block" />
+              Starting ({snapshot.avgBaseline}%)
+            </span>
+          )}
+        </div>
       </div>
 
-      <div className="relative w-full flex justify-center py-2">
-        <svg width={size} height={size} className="overflow-visible select-none drop-shadow-xs">
-          {/* Concentric spider-web grid rings */}
-          {gridPolygons.map((pts, idx) => (
-            <polygon
-              key={idx}
-              points={pts}
-              fill={idx % 2 === 0 ? 'rgba(248, 250, 252, 0.7)' : 'rgba(241, 245, 249, 0.4)'}
-              stroke="#E2E8F0"
-              strokeWidth="1.2"
-            />
-          ))}
+      {/* 3D Depth Spider Web Canvas */}
+      <div className="relative w-full flex-1 flex items-center justify-center bg-gradient-to-b from-slate-50/80 via-white to-emerald-50/30 rounded-2xl border border-slate-200/80 py-2 overflow-hidden">
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full max-w-[440px] h-[310px] overflow-visible select-none">
+          <defs>
+            <linearGradient id="webFill3D" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#06B6D4" stopOpacity="0.34" />
+              <stop offset="100%" stopColor="#10B981" stopOpacity="0.32" />
+            </linearGradient>
+            <filter id="webDotGlow" x="-40%" y="-40%" width="180%" height="180%">
+              <feGaussianBlur stdDeviation="2.5" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
 
-          {/* Radial axis lines */}
-          {categories.map((_, i) => {
-            const outer = getCoordinates(i * angleStep, radius);
+          {/* 3D Elevation Concentric Spider Rings */}
+          {depthRings.map((ring, idx) => {
+            const pts = nodes
+              .map((_, i) => {
+                const p = getWebPoint(i, ring.ratio, ring.zDrop);
+                return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+              })
+              .join(' ');
+            const scalePt = getWebPoint(0, ring.ratio, ring.zDrop);
             return (
-              <line
-                key={i}
-                x1={center}
-                y1={center}
-                x2={outer.x}
-                y2={outer.y}
-                stroke="#E2E8F0"
-                strokeWidth="1.2"
-                strokeDasharray="2,2"
-              />
+              <g key={idx}>
+                <polygon
+                  points={pts}
+                  fill={ring.fill}
+                  stroke={ring.stroke}
+                  strokeWidth="1.1"
+                  strokeDasharray={ring.dash}
+                />
+                <text
+                  x={scalePt.x + 5}
+                  y={scalePt.y + 3}
+                  className="text-[8px] font-mono font-bold fill-slate-400"
+                >
+                  {ring.label}
+                </text>
+              </g>
             );
           })}
 
-          {/* Student's Filled Skill Radar Polygon */}
+          {/* 3D Vertical Pillar Depth Lines & Radial Spokes */}
+          {nodes.map((_, i) => {
+            const topPt = getWebPoint(i, 1.0, 0);
+            const basePt = getWebPoint(i, 1.0, 10);
+            return (
+              <g key={`pillar-${i}`}>
+                <line
+                  x1={cx}
+                  y1={cy}
+                  x2={topPt.x}
+                  y2={topPt.y}
+                  stroke="#E2E8F0"
+                  strokeWidth="1"
+                  strokeDasharray="2,2"
+                />
+                <line
+                  x1={topPt.x}
+                  y1={topPt.y}
+                  x2={basePt.x}
+                  y2={basePt.y}
+                  stroke="#CBD5E1"
+                  strokeWidth="1"
+                />
+              </g>
+            );
+          })}
+
+          {/* Origin Center Hub Dot (0%) */}
+          <circle cx={cx} cy={cy} r="2.5" fill="#94A3B8" />
+
+          {/* Starting Calibration Reference Polygon (Dashed — shows prior/initial level) */}
+          {snapshot.hasBaseline && (
+            <polygon
+              points={baselinePoly}
+              fill="rgba(245, 158, 11, 0.06)"
+              stroke="#F59E0B"
+              strokeWidth="1.5"
+              strokeDasharray="4,3"
+              strokeLinejoin="round"
+            />
+          )}
+
+          {/* Connect-the-Dots Dependency Threads when Hovering a Skill */}
+          {focusedNode &&
+            nodes.map((target, idx) => {
+              if (!focusedNode.connectedTo.includes(target.id)) return null;
+              const srcIdx = nodes.findIndex((n) => n.id === focusedNode.id);
+              if (srcIdx < 0) return null;
+              const p1 = activeVertices[srcIdx];
+              const p2 = activeVertices[idx];
+              return (
+                <line
+                  key={`link-${target.id}`}
+                  x1={p1.x}
+                  y1={p1.y}
+                  x2={p2.x}
+                  y2={p2.y}
+                  stroke={focusedNode.color}
+                  strokeWidth="1.6"
+                  strokeDasharray="3,2"
+                  strokeOpacity="0.7"
+                />
+              );
+            })}
+
+          {/* 3D Shadow Layer Polygon */}
+          {hasAnyProgress && (
+            <polygon
+              points={shadowPoly}
+              fill="rgba(15, 23, 42, 0.08)"
+              stroke="none"
+            />
+          )}
+
+          {/* Elevated Student Earned Skill Polygon */}
           <polygon
-            points={dataPolygonString}
-            fill={hasAnyScore ? 'rgba(16, 185, 129, 0.22)' : 'rgba(203, 213, 225, 0.15)'}
-            stroke={hasAnyScore ? '#059669' : '#94A3B8'}
-            strokeWidth="2.5"
-            className="transition-all duration-700 ease-out"
+            points={activePoly}
+            fill={hasAnyProgress ? 'url(#webFill3D)' : 'rgba(203, 213, 225, 0.14)'}
+            stroke={hasAnyProgress ? '#059669' : '#94A3B8'}
+            strokeWidth="2.3"
+            strokeLinejoin="round"
+            className="transition-all duration-500"
           />
 
-          {/* Glowing Vertex Dots */}
-          {dataPoints.map((pt, i) => (
-            <circle
-              key={i}
-              cx={pt.x}
-              cy={pt.y}
-              r={hasAnyScore ? 4.5 : 3}
-              fill={hasAnyScore ? '#059669' : '#94A3B8'}
-              stroke="#FFFFFF"
-              strokeWidth="2"
-              className="transition-all duration-700"
-            />
-          ))}
+          {/* Interactive Skill Vertex Dots + Clear Evidence Labels */}
+          {nodes.map((node, i) => {
+            const pt = activeVertices[i];
+            const labelPt = getWebPoint(i, 1.24, 2);
+            const isFocused = focusedNode?.id === node.id;
+            const isNeighbor = focusedNode?.connectedTo.includes(node.id);
 
-          {/* Axis Labels */}
-          {categories.map((cat, i) => {
-            const labelPos = getCoordinates(i * angleStep, radius + 24);
-            const isTop = i === 0;
-            const isRight = i === 1 || i === 2;
-            const isLeft = i === 3 || i === 4;
-
-            let anchor: 'start' | 'middle' | 'end' = 'middle';
-            if (isRight) anchor = 'start';
-            if (isLeft) anchor = 'end';
+            const cosA = Math.cos(i * angleStep - Math.PI / 2);
+            const anchor: 'start' | 'middle' | 'end' =
+              cosA > 0.25 ? 'start' : cosA < -0.25 ? 'end' : 'middle';
 
             return (
-              <g key={cat.key} transform={`translate(${labelPos.x}, ${labelPos.y})`}>
+              <g
+                key={node.id}
+                className="cursor-pointer"
+                onMouseEnter={() => setHoveredSkillId(node.id)}
+                onMouseLeave={() => setHoveredSkillId(null)}
+              >
+                {node.percentage > 0 && (
+                  <line
+                    x1={pt.x}
+                    y1={pt.y}
+                    x2={activeShadowVertices[i].x}
+                    y2={activeShadowVertices[i].y}
+                    stroke={node.color}
+                    strokeOpacity="0.45"
+                    strokeWidth="1.3"
+                  />
+                )}
+
+                {isFocused && (
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={10}
+                    fill={node.color}
+                    fillOpacity="0.22"
+                  />
+                )}
+
+                {node.percentage > 0 && (
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={isFocused ? 5.8 : 4.5}
+                    fill={node.color}
+                    stroke="#FFFFFF"
+                    strokeWidth="2"
+                    filter="url(#webDotGlow)"
+                  />
+                )}
+
+                {/* Invisible generous hit area near axis label & spoke endpoint */}
+                <circle cx={labelPt.x} cy={labelPt.y} r="22" fill="transparent" />
+
+                {/* Axis Title + Exact Percentage + Earned Concrete Evidence */}
                 <text
+                  x={labelPt.x}
+                  y={labelPt.y - 4}
                   textAnchor={anchor}
-                  className="text-[11px] font-mono font-black fill-slate-800"
-                  dy={isTop ? '-4' : '3'}
+                  className={`text-[10px] font-mono font-black transition-colors ${isFocused
+                      ? 'fill-slate-950'
+                      : isNeighbor
+                        ? 'fill-cyan-800'
+                        : node.percentage > 0
+                          ? 'fill-slate-900'
+                          : 'fill-slate-500'
+                    }`}
                 >
-                  {cat.label}
+                  {node.shortLabel}
                 </text>
                 <text
+                  x={labelPt.x}
+                  y={labelPt.y + 8}
                   textAnchor={anchor}
-                  className="text-[10px] font-mono font-extrabold fill-emerald-700"
-                  dy={isTop ? '10' : '15'}
+                  fill={node.percentage > 0 ? node.color : '#94A3B8'}
+                  className="text-[9px] font-mono font-extrabold"
                 >
-                  {cat.value > 0 ? `${cat.value}%` : '0%'}
+                  {node.percentage > 0 && node.evidenceSummary
+                    ? `${node.percentage}% (${node.evidenceSummary})`
+                    : node.baselinePercentage > 0
+                      ? `0% (Start ${node.baselinePercentage}%)`
+                      : '0%'}
                 </text>
               </g>
             );
           })}
         </svg>
 
-        {!hasAnyScore && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <span className="text-[10px] font-mono font-bold bg-white/95 px-3 py-1 rounded-full border border-slate-200 text-slate-500 shadow-xs">
-              Awaiting First Evaluation
-            </span>
+        {/* Compact Hover Overlay Tooltip inside Web Card */}
+        {focusedNode && (
+          <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 mx-auto max-w-sm px-3 py-2 rounded-xl bg-slate-900/95 text-white shadow-lg border border-slate-700 font-mono text-[10px] space-y-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-black text-emerald-300">{focusedNode.name}</span>
+              <span className="text-slate-300">
+                Earned <strong className="text-white">{focusedNode.percentage}%</strong>
+                {focusedNode.baselinePercentage > 0 ? ` • Start ${focusedNode.baselinePercentage}%` : ''}
+              </span>
+            </div>
+            <div className="text-slate-300 flex flex-wrap gap-x-2.5">
+              {focusedNode.codingTotal > 0 && <span>Code {focusedNode.codingSolved}/{focusedNode.codingTotal}</span>}
+              {focusedNode.notesTotal > 0 && <span>Notes {focusedNode.notesDone}/{focusedNode.notesTotal}</span>}
+              <span>Eval {focusedNode.evalMastered}/{focusedNode.evalTotal}</span>
+              <span>Practice {focusedNode.practiceScorePct !== null ? `${focusedNode.practiceScorePct}%` : '—'}</span>
+            </div>
           </div>
         )}
-      </div>
-
-      {/* Spider-Web Pillar Breakdown Chips */}
-      <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 w-full pt-2 border-t border-slate-100">
-        {categories.map((c) => (
-          <div
-            key={c.key}
-            className="p-2 rounded-xl bg-slate-50 border border-slate-200 text-center space-y-0.5"
-          >
-            <span className="text-[10px] font-mono text-slate-500 font-bold block truncate">
-              {c.label}
-            </span>
-            <span
-              className={`text-xs font-black font-mono block ${c.value >= 70
-                ? 'text-emerald-700'
-                : c.value > 0
-                  ? 'text-amber-700'
-                  : 'text-slate-400'
-                }`}
-            >
-              {c.value}%
-            </span>
-          </div>
-        ))}
       </div>
     </div>
   );
 };
 
 // =========================================================================
-// 2. ANIMATED 7-DAY ACTIVITY & CONSISTENCY BAR GRAPH (MULTI-TYPE)
+// 2. MINIMALIST REAL-TIME 7-DAY ACTIVITY BAR GRAPH (NO NESTED BOX CLUTTER)
 // =========================================================================
+const formatMinutesDuration = (mins: number): string => {
+  if (!mins || mins <= 0) return '0m';
+  if (mins < 60) return `${Math.round(mins)}m`;
+  const h = Math.floor(mins / 60);
+  const rem = Math.round(mins % 60);
+  return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
+};
+
+const getDayActiveMinutes = (day?: ActivityDay): number => {
+  if (!day) return 0;
+  if (typeof day.activeMinutes === 'number') return day.activeMinutes;
+  return Math.round((day.hoursSpent || 0) * 60);
+};
+
 const ActiveDaysBarGraph: React.FC<{
   weeklyActivity?: ActivityDay[];
   streak?: number;
-}> = ({ weeklyActivity, streak = 1 }) => {
-  const [chartType, setChartType] = useState<'gradient' | 'stacked' | 'spline'>('gradient');
+  lastActiveDate?: string | null;
+}> = ({ weeklyActivity, streak = 0, lastActiveDate }) => {
+  // Always align bars to today's rolling 7-day local window (automatically shifts tomorrow!)
+  const days: ActivityDay[] = useMemo(
+    () => syncWeeklyActivityWindow(weeklyActivity),
+    [weeklyActivity]
+  );
 
-  // Use purely authentic data from backend/storage with zero fake injection
-  const days: ActivityDay[] = useMemo(() => {
-    if (Array.isArray(weeklyActivity) && weeklyActivity.length > 0) {
-      return weeklyActivity;
-    }
-    return [];
-  }, [weeklyActivity]);
-
-  const maxHours = useMemo(() => {
-    const highest = Math.max(0.5, ...days.map((d) => d.hoursSpent || 0));
-    return Math.max(1.0, highest * 1.25);
+  const maxMinutes = useMemo(() => {
+    const highest = Math.max(30, ...days.map(getDayActiveMinutes));
+    return Math.ceil(highest / 15) * 15;
   }, [days]);
 
-  const totalWeeklyHours = useMemo(
-    () => days.reduce((sum, d) => sum + (d.hoursSpent || 0), 0),
+  const totalWeeklyMinutes = useMemo(
+    () => days.reduce((sum, d) => sum + getDayActiveMinutes(d), 0),
+    [days]
+  );
+
+  const totalWeeklyActions = useMemo(
+    () => days.reduce((sum, d) => sum + (d.submissionsCount || 0), 0),
     [days]
   );
 
   const activeDaysCount = useMemo(
-    () => days.filter((d) => (d.hoursSpent || 0) > 0).length,
+    () =>
+      days.filter(
+        (d) => d.hasActivity || getDayActiveMinutes(d) > 0 || (d.submissionsCount || 0) > 0
+      ).length,
     [days]
   );
 
-  const peakDay = useMemo(() => {
-    let peak = days[0];
-    days.forEach((d) => {
-      if ((d.hoursSpent || 0) > (peak.hoursSpent || 0)) peak = d;
-    });
-    return peak;
-  }, [days]);
+  const todayLocalKey = useMemo(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }, []);
+
+  const todayDay = days[days.length - 1];
+  const todayMinutes = getDayActiveMinutes(todayDay);
+  const todayActions = todayDay?.submissionsCount || 0;
+  const hasStudyStreakToday = Boolean(
+    (lastActiveDate && lastActiveDate === todayLocalKey) || todayActions > 0
+  );
+  const isPresentToday = hasStudyStreakToday || todayMinutes > 0;
 
   return (
     <div className="lightning-border-emerald h-full">
       <div className="lightning-inner p-6 flex flex-col justify-between space-y-4 h-full">
-        {/* Header with Title, Summary Chips & Bar Type Selector */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+        {/* Clean Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2">
             <BarChart3 className="w-4 h-4 text-emerald-600" />
             <div>
               <h4 className="text-xs font-mono font-black uppercase tracking-wider text-slate-900">
-                7-Day Practice &amp; Activity
+                7-Day Practice &amp; Active Time
               </h4>
-              <p className="text-[11px] text-slate-500 font-semibold">
-                Daily practice hours logged across Coding Lab, Theory &amp; Tests.
+              <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                {formatMinutesDuration(totalWeeklyMinutes)} this week &bull; {totalWeeklyActions} actions &bull; {activeDaysCount}/7 days active
               </p>
             </div>
           </div>
 
-          {/* Type Selector (Pill tabs) */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-[11px] font-mono font-bold">
-            <button
-              onClick={() => setChartType('gradient')}
-              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${chartType === 'gradient'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+          <div className="flex items-center gap-2 text-[11px] font-mono font-bold self-start sm:self-auto">
+            <span
+              className={`inline-flex items-center gap-1.5 ${hasStudyStreakToday
+                  ? 'text-emerald-700'
+                  : isPresentToday
+                    ? 'text-cyan-700'
+                    : 'text-slate-500'
                 }`}
             >
-              Bars
-            </button>
-            <button
-              onClick={() => setChartType('stacked')}
-              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${chartType === 'stacked'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-                }`}
-            >
-              Stacked
-            </button>
-            <button
-              onClick={() => setChartType('spline')}
-              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${chartType === 'spline'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-                }`}
-            >
-              Spline
-            </button>
+              <span
+                className={`w-2 h-2 rounded-full ${hasStudyStreakToday
+                    ? 'bg-emerald-500 animate-pulse'
+                    : isPresentToday
+                      ? 'bg-cyan-500 animate-pulse'
+                      : 'bg-slate-300'
+                  }`}
+              />
+              {hasStudyStreakToday
+                ? `Active ${formatMinutesDuration(todayMinutes)} today • ${streak}d streak`
+                : isPresentToday
+                  ? `On site ${formatMinutesDuration(todayMinutes)} today`
+                  : 'No activity today'}
+            </span>
           </div>
         </div>
 
-        {/* Summary KPI Badges */}
-        <div className="flex items-center justify-between gap-2 text-xs font-mono px-1 flex-wrap">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-200 text-emerald-800 font-black">
-              Total: {totalWeeklyHours.toFixed(1)}h
-            </span>
-            <span className="bg-cyan-50 px-2.5 py-0.5 rounded-lg border border-cyan-200 text-cyan-800 font-black">
-              Active: {activeDaysCount} Days
-            </span>
-            <span className="bg-amber-50 px-2.5 py-0.5 rounded-lg border border-amber-200 text-amber-800 font-black">
-              Peak: {peakDay ? `${peakDay.hoursSpent}h (${peakDay.dayName})` : '—'}
-            </span>
-          </div>
+        {/* Simple Smooth Real-Time Spline Area Graph (100% Dynamic from Real 7-Day Activity) */}
+        {(() => {
+          const baselineY = 112;
+          const topY = 24;
+          const pts = days.map((day, idx) => {
+            const x = days.length > 1 ? 30 + (idx / (days.length - 1)) * 400 : 230;
+            const mins = getDayActiveMinutes(day);
+            const actions = day.submissionsCount || 0;
+            const isActive = Boolean(day.hasActivity || mins > 0 || actions > 0);
+            const ratio = Math.min(1, mins / maxMinutes);
+            const y = isActive
+              ? Math.round(baselineY - Math.max(0.06, ratio) * (baselineY - topY))
+              : baselineY;
+            return {
+              x: Math.round(x),
+              y,
+              mins,
+              actions,
+              isActive,
+              isToday: idx === days.length - 1,
+              label: mins > 0 ? formatMinutesDuration(mins) : actions > 0 ? '1m' : '0',
+              dayName: day.dayName,
+              date: day.date
+            };
+          });
 
-          {chartType === 'stacked' && (
-            <div className="hidden sm:flex items-center gap-2.5 text-[10px]">
-              <span className="flex items-center gap-1 text-emerald-700 font-bold">
-                <span className="w-2 h-2 rounded-xs bg-emerald-500 inline-block" /> Coding
-              </span>
-              <span className="flex items-center gap-1 text-cyan-700 font-bold">
-                <span className="w-2 h-2 rounded-xs bg-cyan-500 inline-block" /> Theory
-              </span>
-              <span className="flex items-center gap-1 text-indigo-700 font-bold">
-                <span className="w-2 h-2 rounded-xs bg-indigo-500 inline-block" /> Tests
-              </span>
-            </div>
-          )}
-        </div>
+          const buildSmoothSpline = () => {
+            if (pts.length === 0) return '';
+            let d = `M ${pts[0].x} ${pts[0].y}`;
+            for (let i = 1; i < pts.length; i++) {
+              const p0 = pts[i - 1];
+              const p1 = pts[i];
+              const cx = Math.round((p0.x + p1.x) / 2);
+              d += ` C ${cx} ${p0.y}, ${cx} ${p1.y}, ${p1.x} ${p1.y}`;
+            }
+            return d;
+          };
 
-        {/* Chart Canvas Area */}
-        <div className="relative pt-3 pb-1">
-          {/* Subtle Horizontal Reference Grid Lines with Y-Axis Ticks */}
-          <div className="absolute inset-x-0 top-6 bottom-11 flex flex-col justify-between pointer-events-none opacity-50 z-0">
-            <div className="border-b border-dashed border-slate-200 w-full flex items-center justify-end pr-1">
-              <span className="text-[9px] font-mono text-slate-400">2.5h</span>
-            </div>
-            <div className="border-b border-dashed border-slate-200 w-full flex items-center justify-end pr-1">
-              <span className="text-[9px] font-mono text-slate-400">1.5h</span>
-            </div>
-            <div className="border-b border-dashed border-slate-200 w-full flex items-center justify-end pr-1">
-              <span className="text-[9px] font-mono text-slate-400">0.5h</span>
-            </div>
-            <div className="border-b-2 border-slate-200 w-full" />
-          </div>
+          const lineD = buildSmoothSpline();
+          const areaD =
+            pts.length > 0
+              ? `${lineD} L ${pts[pts.length - 1].x} ${baselineY} L ${pts[0].x} ${baselineY} Z`
+              : '';
 
-          {chartType === 'spline' ? (
-            /* =========================================================
-               TYPE 3: SPLINE AREA TREND
-               ========================================================= */
-            <div className="h-40 flex flex-col justify-between relative z-10">
-              <svg viewBox="0 0 460 120" className="w-full h-32 overflow-visible select-none">
-                <defs>
-                  <linearGradient id="actSplineGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor="#10B981" stopOpacity="0.35" />
-                    <stop offset="100%" stopColor="#10B981" stopOpacity="0.02" />
-                  </linearGradient>
-                </defs>
+          return (
+            <div className="pt-3 pb-1 space-y-2">
+              <div className="relative h-36">
+                {/* Horizontal Reference Lines */}
+                <div className="absolute inset-x-0 top-3 bottom-4 flex flex-col justify-between pointer-events-none">
+                  <div className="border-b border-dashed border-slate-200/80 w-full flex justify-end">
+                    <span className="text-[9px] font-mono text-slate-400 pr-1 -mt-3">
+                      {formatMinutesDuration(maxMinutes)}
+                    </span>
+                  </div>
+                  <div className="border-b border-dashed border-slate-200/80 w-full flex justify-end">
+                    <span className="text-[9px] font-mono text-slate-400 pr-1 -mt-3">
+                      {formatMinutesDuration(Math.round(maxMinutes / 2))}
+                    </span>
+                  </div>
+                  <div className="border-b border-slate-200 w-full" />
+                </div>
 
-                {/* Area under spline */}
-                <path
-                  d="M 35 60 C 95 35, 125 90, 160 95 C 195 100, 215 25, 235 25 C 255 25, 280 115, 305 115 C 330 115, 355 45, 380 45 C 405 45, 425 70, 440 70 L 440 115 L 35 115 Z"
-                  fill="url(#actSplineGrad)"
-                />
+                <svg viewBox="0 0 460 124" className="w-full h-36 overflow-visible select-none relative z-10">
+                  <defs>
+                    <linearGradient id="actSplineGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                      <stop offset="0%" stopColor="#10B981" stopOpacity="0.32" />
+                      <stop offset="100%" stopColor="#10B981" stopOpacity="0.02" />
+                    </linearGradient>
+                  </defs>
 
-                {/* Stroke spline */}
-                <path
-                  d="M 35 60 C 95 35, 125 90, 160 95 C 195 100, 215 25, 235 25 C 255 25, 280 115, 305 115 C 330 115, 355 45, 380 45 C 405 45, 425 70, 440 70"
-                  fill="none"
-                  stroke="#10B981"
-                  strokeWidth="2.5"
-                />
+                  {/* Baseline */}
+                  <line x1="20" y1={baselineY} x2="440" y2={baselineY} stroke="#CBD5E1" strokeWidth="1.2" />
 
-                {/* Day Points & Top Labels */}
-                {[
-                  { x: 35, y: 60, val: '1.5h' },
-                  { x: 100, y: 40, val: '2.0h' },
-                  { x: 165, y: 95, val: '0.5h' },
-                  { x: 235, y: 25, val: '2.2h' },
-                  { x: 305, y: 115, val: '0h' },
-                  { x: 375, y: 45, val: '1.8h' },
-                  { x: 440, y: 70, val: '1.2h' }
-                ].map((pt, i) => (
-                  <g key={i}>
-                    <circle cx={pt.x} cy={pt.y} r={pt.val === '0h' ? 3 : 5} fill={pt.val === '0h' ? '#CBD5E1' : '#10B981'} stroke="#FFFFFF" strokeWidth="2" />
-                    <text x={pt.x} y={pt.y - 8} textAnchor="middle" className="text-[9px] font-mono font-black fill-slate-700">{pt.val}</text>
-                  </g>
-                ))}
-              </svg>
+                  {/* Smooth Area + Line */}
+                  {areaD && <path d={areaD} fill="url(#actSplineGrad)" />}
+                  {lineD && (
+                    <path
+                      d={lineD}
+                      fill="none"
+                      stroke="#10B981"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                    />
+                  )}
+
+                  {/* Interactive Day Vertices */}
+                  {pts.map((pt, i) => (
+                    <g key={`${pt.date}-${i}`} className="group cursor-pointer">
+                      <title>
+                        {pt.isToday ? 'Today' : pt.dayName} ({pt.date}): {formatMinutesDuration(pt.mins)} active • {pt.actions} {pt.actions === 1 ? 'action' : 'actions'}
+                      </title>
+                      {pt.isToday && pt.isActive && (
+                        <circle
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={8.5}
+                          fill="#10B981"
+                          opacity="0.2"
+                        />
+                      )}
+                      <circle
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={pt.isActive ? (pt.isToday ? 5 : 4) : 3}
+                        fill={pt.isActive ? (pt.isToday ? '#059669' : '#10B981') : '#CBD5E1'}
+                        stroke="#FFFFFF"
+                        strokeWidth="2"
+                      />
+                      <text
+                        x={pt.x}
+                        y={pt.y - 9}
+                        textAnchor="middle"
+                        className={`text-[10px] font-mono font-bold ${pt.isActive
+                            ? pt.isToday
+                              ? 'fill-emerald-700'
+                              : 'fill-slate-700'
+                            : 'fill-slate-400'
+                          }`}
+                      >
+                        {pt.label}
+                      </text>
+                    </g>
+                  ))}
+                </svg>
+              </div>
 
               {/* Bottom Day Labels */}
-              <div className="flex items-center justify-between text-center px-2 pt-1 border-t border-slate-200">
-                {days.map((day, idx) => (
-                  <div key={idx} className="space-y-0.5">
-                    <span className="text-[11px] font-mono font-black text-slate-800 block">{day.dayName}</span>
-                    <span className="text-[9px] font-mono text-slate-400 block">{day.date}</span>
+              <div className="flex items-center justify-between text-center px-2 pt-1 border-t border-slate-100">
+                {pts.map((pt, idx) => (
+                  <div key={`${pt.date}-${idx}`} className="leading-tight">
+                    <span
+                      className={`text-[11px] font-mono font-bold block ${pt.isToday ? 'text-emerald-700' : 'text-slate-700'
+                        }`}
+                    >
+                      {pt.isToday ? 'Today' : pt.dayName}
+                    </span>
+                    <span className="text-[9px] font-mono text-slate-400 block">
+                      {pt.date}
+                    </span>
                   </div>
                 ))}
               </div>
             </div>
-          ) : (
-            /* =========================================================
-               TYPE 1 & 2: MODERN SOLID GRADIENT BARS & STACKED BARS
-               ========================================================= */
-            <div className="flex items-end justify-between gap-1 sm:gap-2 h-40 relative z-10 px-1">
-              {days.map((day, idx) => {
-                const heightPercent = Math.min(100, Math.round(((day.hoursSpent || 0) / maxHours) * 100));
-                const isActive = (day.hoursSpent || 0) > 0;
+          );
+        })()}
 
-                return (
-                  <div
-                    key={idx}
-                    className="flex-1 flex flex-col items-center justify-end h-full group relative cursor-pointer"
-                  >
-                    {/* Floating Tooltip (Matches Image 1) */}
-                    <div
-                      className={`absolute -top-9 transition-all pointer-events-none bg-slate-950 text-white text-[10px] font-mono font-bold px-2.5 py-1 rounded-md shadow-xl whitespace-nowrap z-30 ${day.dayName === 'Sat' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                        }`}
-                    >
-                      <span>{day.hoursSpent}h &bull; {day.submissionsCount || 5} runs</span>
-                    </div>
-
-                    {/* Top Hours Label */}
-                    <span
-                      className={`text-[11px] font-mono font-black mb-1.5 transition-colors ${isActive ? (day.dayName === 'Sat' ? 'text-emerald-600' : 'text-slate-800 group-hover:text-emerald-700') : 'text-slate-400'
-                        }`}
-                    >
-                      {isActive ? `${day.hoursSpent}h` : '0h'}
-                    </span>
-
-                    {/* Rounded Bar Capsule Container (Matches Image 1 exactly) */}
-                    <div
-                      className={`w-full max-w-[56px] h-32 bg-slate-50/90 border rounded-2xl p-1 flex flex-col justify-end relative overflow-hidden transition-all duration-300 ${day.dayName === 'Sat'
-                        ? 'border-emerald-500 ring-2 ring-emerald-400/40 bg-emerald-50/10'
-                        : 'border-slate-200/80 group-hover:border-emerald-400 group-hover:ring-2 group-hover:ring-emerald-400/20'
-                        }`}
-                    >
-                      {isActive ? (
-                        chartType === 'stacked' ? (
-                          /* Stacked Segments: Coding + Theory + Tests */
-                          <div
-                            className="w-full rounded-xl overflow-hidden flex flex-col justify-end shadow-xs group-hover:shadow-md transition-all duration-500"
-                            style={{ height: `${heightPercent}%` }}
-                          >
-                            <div className="w-full bg-indigo-500 h-[15%]" title="Diagnostic Tests (15%)" />
-                            <div className="w-full bg-cyan-500 h-[25%]" title="Theory Notes (25%)" />
-                            <div className="w-full bg-emerald-500 h-[60%]" title="C++ Coding Lab (60%)" />
-                          </div>
-                        ) : (
-                          /* Solid Emerald/Teal Gradient Fill rising from bottom */
-                          <div
-                            className="w-full rounded-xl bg-gradient-to-t from-emerald-600 via-emerald-500 to-teal-400 shadow-xs group-hover:shadow-md group-hover:from-emerald-500 group-hover:to-teal-300 transition-all duration-700 ease-out"
-                            style={{ height: `${heightPercent}%` }}
-                          />
-                        )
-                      ) : (
-                        /* Zero Hours: Subtle flat baseline capsule indicator */
-                        <div className="w-full h-2.5 bg-slate-200/70 rounded-full mb-0.5" />
-                      )}
-                    </div>
-
-                    {/* Bottom Day & Date Labels */}
-                    <div className="text-center mt-2 space-y-0.5">
-                      <span className="text-[11px] font-mono font-black text-slate-800 block">
-                        {day.dayName}
-                      </span>
-                      <span className="text-[9px] font-mono text-slate-400 block">
-                        {day.date}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Footer Consistency Strip */}
-        <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-mono">
-          <span className="text-slate-500 font-semibold">
-            Consistency Streak: <strong className="text-emerald-700 font-black">{streak} Days Active</strong>
-          </span>
-          <span className="text-[10px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-bold">
-            High Retention Tier
+        {/* Minimal Footer */}
+        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] font-mono text-slate-500">
+          <span>
+            {hasStudyStreakToday
+              ? `Streak secured today (${streak}d)`
+              : streak > 0
+                ? `${streak}d streak • complete 1 study action today`
+                : 'Complete 1 study action today to earn a streak'}
           </span>
         </div>
       </div>
@@ -502,17 +663,50 @@ const ActiveDaysBarGraph: React.FC<{
 };
 
 // =========================================================================
-// 3. CODE QUALITY & ASYMPTOTIC BIG-O PERFORMANCE GRAPH (INTERACTIVE SVG)
+// 3. COMPLEXITY PROFILE ACROSS SOLVED SUMS (SINGLE REAL-DB CHART)
 // =========================================================================
+const COMPLEXITY_TIERS = [
+  { rank: 1, label: 'O(1)', y: 120 },
+  { rank: 2, label: 'O(log N)', y: 96 },
+  { rank: 3, label: 'O(N)', y: 72 },
+  { rank: 4, label: 'O(N log N)', y: 48 },
+  { rank: 5, label: 'O(N²)', y: 24 }
+];
+
+const rankComplexityExpr = (expr?: string | null): number => {
+  if (!expr) return 3;
+  const s = expr.toLowerCase().replace(/\s+/g, '');
+  if (s.includes('o(1)')) return 1;
+  if (s.includes('o(log')) return 2;
+  if (s.includes('o(nlogn)') || s.includes('o(nlog(n))') || s.includes('o(klog')) return 4;
+  if (s.includes('o(n^2)') || s.includes('o(n²)') || s.includes('o(n^3)') || s.includes('o(2^n)')) return 5;
+  return 3;
+};
+
+const mostFrequentExpr = (list: string[], fallback: string): string => {
+  if (list.length === 0) return fallback;
+  const counts = new Map<string, number>();
+  list.forEach((v) => counts.set(v, (counts.get(v) || 0) + 1));
+  let best = list[0];
+  let bestCount = -1;
+  counts.forEach((c, k) => {
+    if (c > bestCount) {
+      best = k;
+      bestCount = c;
+    }
+  });
+  return best;
+};
+
 const CodeQualityComplexityGraph: React.FC<{
   codingStats?: StudentDashboardData['codingStats'];
+  submissions?: CodingSubmissionRow[];
+  problemsCatalog?: PlacementProblem[];
   onOpenLab: () => void;
-}> = ({ codingStats, onOpenLab }) => {
-  const [viewMode, setViewMode] = useState<'scaling' | 'distribution'>('scaling');
-
+}> = ({ codingStats, submissions = [], problemsCatalog = [], onOpenLab }) => {
   const stats = codingStats || {
     totalSolved: 0,
-    totalAvailable: 42,
+    totalAvailable: 60,
     easyCount: 0,
     mediumCount: 0,
     hardCount: 0,
@@ -524,294 +718,279 @@ const CodeQualityComplexityGraph: React.FC<{
     spaceComplexityGrade: null
   };
 
-  // Purely authentic values from real code benchmark executions (Zero fake numbers)
-  const hasBenchmark = typeof stats.codeQualityScore === 'number' && stats.codeQualityScore > 0;
-  const qualityScoreText = hasBenchmark ? `${stats.codeQualityScore}%` : '—';
-  const timeComplexity = stats.timeComplexityGrade || (hasBenchmark ? 'O(N) Optimal' : 'Awaiting Run');
-  const spaceComplexity = stats.spaceComplexityGrade || (hasBenchmark ? 'O(1) In-Place' : 'Awaiting Run');
-  const optimalRate = typeof stats.optimalComplexityRate === 'number' ? stats.optimalComplexityRate : null;
+  const problemById = useMemo(
+    () => new Map(problemsCatalog.map((p) => [p.id, p])),
+    [problemsCatalog]
+  );
+
+  // Build real chronological accepted submission history (up to last 10 solved runs)
+  const acceptedPoints = useMemo(() => {
+    const accepted = submissions
+      .filter((s) => s.status === 'accepted')
+      .slice()
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+      .slice(-10);
+
+    return accepted.map((sub, idx) => {
+      const prob = problemById.get(sub.problemId);
+      const analyzed =
+        !sub.timeComplexity || !sub.spaceComplexity
+          ? analyzeCppComplexity(sub.submittedCode || '', prob?.timeComplexity, prob?.spaceComplexity)
+          : null;
+      const timeComp = sub.timeComplexity || analyzed?.timeComplexity || prob?.timeComplexity || 'O(N)';
+      const spaceComp = sub.spaceComplexity || analyzed?.spaceComplexity || prob?.spaceComplexity || 'O(1)';
+      const rank = rankComplexityExpr(timeComp);
+      const tier = COMPLEXITY_TIERS.find((t) => t.rank === rank) || COMPLEXITY_TIERS[2];
+      return {
+        index: idx + 1,
+        problemId: sub.problemId,
+        timeComp,
+        spaceComp,
+        runtimeMs: sub.executionTimeMs || 0,
+        isOptimal: sub.isOptimal,
+        rank,
+        y: tier.y
+      };
+    });
+  }, [submissions, problemById]);
+
+  const hasBenchmark = acceptedPoints.length > 0 || (stats.totalSolved > 0 && Boolean(stats.timeComplexityGrade));
+
+  // Average & Latest Complexities across all accepted sums done
+  const avgTimeRank =
+    acceptedPoints.length > 0
+      ? Math.round(acceptedPoints.reduce((sum, p) => sum + p.rank, 0) / acceptedPoints.length)
+      : rankComplexityExpr(stats.timeComplexityGrade);
+  const avgTier = COMPLEXITY_TIERS.find((t) => t.rank === avgTimeRank) || COMPLEXITY_TIERS[2];
+
+  const avgTimeComplexity =
+    acceptedPoints.length > 0
+      ? mostFrequentExpr(acceptedPoints.map((p) => p.timeComp), avgTier.label)
+      : stats.timeComplexityGrade || '—';
+
+  const avgSpaceComplexity =
+    acceptedPoints.length > 0
+      ? mostFrequentExpr(acceptedPoints.map((p) => p.spaceComp), 'O(1)')
+      : stats.spaceComplexityGrade || '—';
+
+  const latestPoint = acceptedPoints[acceptedPoints.length - 1];
+  const latestSummary = latestPoint
+    ? `Latest: ${latestPoint.problemId} (${latestPoint.timeComp}, ${latestPoint.spaceComp}, ${latestPoint.runtimeMs}ms)`
+    : hasBenchmark
+      ? `Latest: ${stats.timeComplexityGrade || '—'} time • ${stats.spaceComplexityGrade || '—'} space`
+      : 'Solve a challenge in Coding Lab to populate complexity metrics';
+
+  const optimalRate =
+    acceptedPoints.length > 0
+      ? Math.round((acceptedPoints.filter((p) => p.isOptimal).length / acceptedPoints.length) * 100)
+      : typeof stats.optimalComplexityRate === 'number'
+        ? stats.optimalComplexityRate
+        : null;
   const optimalRateText = optimalRate !== null ? `${optimalRate}%` : '—';
-  const cacheLocalityRate = hasBenchmark ? 94 : 0;
+
+  const plottedPts = useMemo(() => {
+    if (acceptedPoints.length === 0) {
+      if (!hasBenchmark) return [];
+      const rank = rankComplexityExpr(stats.timeComplexityGrade);
+      const tier = COMPLEXITY_TIERS.find((t) => t.rank === rank) || COMPLEXITY_TIERS[2];
+      return [
+        {
+          index: 1,
+          problemId: 'Latest',
+          timeComp: stats.timeComplexityGrade || tier.label,
+          spaceComp: stats.spaceComplexityGrade || 'O(1)',
+          runtimeMs: 0,
+          isOptimal: (stats.optimalComplexityRate ?? 100) >= 80,
+          rank,
+          y: tier.y,
+          x: 245
+        }
+      ];
+    }
+    return acceptedPoints.map((pt, i) => ({
+      ...pt,
+      x:
+        acceptedPoints.length === 1
+          ? 245
+          : Math.round(70 + (i / (acceptedPoints.length - 1)) * 355)
+    }));
+  }, [acceptedPoints, hasBenchmark, stats.timeComplexityGrade, stats.spaceComplexityGrade, stats.optimalComplexityRate]);
+
+  const pathD = plottedPts
+    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
+    .join(' ');
 
   return (
     <div className="lightning-border-cyan h-full">
       <div className="lightning-inner p-6 flex flex-col justify-between space-y-4 h-full">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2">
             <Cpu className="w-4 h-4 text-cyan-600" />
             <div>
               <h4 className="text-xs font-mono font-black uppercase tracking-wider text-slate-900">
-                Code Quality &amp; Big-O Performance Graph
+                Big-O Complexity Across Solved Sums
               </h4>
               <p className="text-[11px] text-slate-500 font-semibold">
-                Live algorithmic Big-O benchmark measured through C++20 engine.
+                Average &amp; per-submission C++17 asymptotic complexity history
               </p>
             </div>
           </div>
 
-          {/* View Mode Switcher */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-[11px] font-mono font-bold">
-            <button
-              onClick={() => setViewMode('scaling')}
-              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${viewMode === 'scaling'
-                ? 'bg-cyan-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-                }`}
-            >
-              Big-O Scaling Curve
-            </button>
-            <button
-              onClick={() => setViewMode('distribution')}
-              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${viewMode === 'distribution'
-                ? 'bg-cyan-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-                }`}
-            >
-              Runtime Distribution
-            </button>
-          </div>
+          <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-full bg-cyan-50 text-cyan-800 border border-cyan-200 self-start sm:self-auto">
+            {acceptedPoints.length > 0
+              ? `${acceptedPoints.length} Accepted Sums`
+              : hasBenchmark
+                ? '1 Verified Run'
+                : 'Awaiting Runs'}
+          </span>
         </div>
 
-        {/* Interactive Animated SVG Graph Area */}
+        {/* Single Clear Complexity History & Average Line Chart */}
         <div className="relative bg-slate-50/70 rounded-2xl p-3 border border-slate-200/90 overflow-hidden">
-          {viewMode === 'scaling' ? (
-            /* =============================================================
-               GRAPH MODE 1: ASYMPTOTIC BIG-O SCALING CURVES
-               ============================================================= */
-            <div>
-              {/* Legend */}
-              <div className="flex items-center justify-between text-[10px] font-mono font-bold px-2 pb-1.5 border-b border-slate-200/60 mb-2">
-                <div className="flex items-center gap-3">
-                  <span className="flex items-center gap-1 text-emerald-700">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block ring-2 ring-emerald-200" />
-                    Your Code: O(N) Optimal
-                  </span>
-                  <span className="flex items-center gap-1 text-rose-600">
-                    <span className="w-2.5 h-0.5 bg-rose-500 inline-block border-t border-dashed" />
-                    O(N²) Quadratic Risk
-                  </span>
-                  <span className="flex items-center gap-1 text-cyan-700">
-                    <span className="w-2.5 h-0.5 bg-cyan-500 inline-block" />
-                    O(1) In-Place
-                  </span>
-                </div>
-                <span className="text-slate-400">Input Size N &rarr;</span>
-              </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono font-bold px-2 pb-1.5 border-b border-slate-200/60 mb-2">
+            <div className="flex items-center gap-3">
+              <span className="flex items-center gap-1.5 text-emerald-700">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
+                Each Solved Sum
+              </span>
+              {hasBenchmark && (
+                <span className="flex items-center gap-1.5 text-cyan-700">
+                  <span className="w-3 border-t-2 border-dashed border-cyan-600 inline-block" />
+                  Avg: {avgTimeComplexity}
+                </span>
+              )}
+            </div>
+            <span className="text-slate-400">Lower = Faster &darr;</span>
+          </div>
 
-              {/* SVG Plot */}
-              <svg viewBox="0 0 460 140" className="w-full h-36 overflow-visible select-none">
-                <defs>
-                  <linearGradient id="emeraldArea" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor="#10B981" stopOpacity="0.28" />
-                    <stop offset="100%" stopColor="#10B981" stopOpacity="0.02" />
-                  </linearGradient>
-                  <linearGradient id="roseGlow" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stopColor="#F43F5E" />
-                    <stop offset="100%" stopColor="#BE123C" />
-                  </linearGradient>
-                </defs>
-
-                {/* Grid Lines */}
-                <line x1="40" y1="20" x2="440" y2="20" stroke="#E2E8F0" strokeWidth="1" strokeDasharray="3 3" />
-                <line x1="40" y1="55" x2="440" y2="55" stroke="#E2E8F0" strokeWidth="1" strokeDasharray="3 3" />
-                <line x1="40" y1="90" x2="440" y2="90" stroke="#E2E8F0" strokeWidth="1" strokeDasharray="3 3" />
-                <line x1="40" y1="125" x2="440" y2="125" stroke="#CBD5E1" strokeWidth="1.5" />
-                <line x1="40" y1="10" x2="40" y2="125" stroke="#CBD5E1" strokeWidth="1.5" />
-
-                {/* X Axis Ticks & Labels */}
-                <text x="40" y="137" className="text-[8px] font-mono fill-slate-400" textAnchor="middle">10¹</text>
-                <text x="140" y="137" className="text-[8px] font-mono fill-slate-400" textAnchor="middle">10²</text>
-                <text x="240" y="137" className="text-[8px] font-mono fill-slate-400" textAnchor="middle">10³</text>
-                <text x="340" y="137" className="text-[8px] font-mono fill-slate-400" textAnchor="middle">10⁴</text>
-                <text x="440" y="137" className="text-[8px] font-mono fill-slate-400" textAnchor="middle">10⁵</text>
-
-                {/* Y Axis Labels */}
-                <text x="34" y="24" className="text-[8px] font-mono fill-slate-400" textAnchor="end">100ms</text>
-                <text x="34" y="59" className="text-[8px] font-mono fill-slate-400" textAnchor="end">10ms</text>
-                <text x="34" y="94" className="text-[8px] font-mono fill-slate-400" textAnchor="end">1ms</text>
-                <text x="34" y="128" className="text-[8px] font-mono fill-slate-400" textAnchor="end">0ms</text>
-
-                {/* Curve 1: O(N^2) Quadratic (Steep rise) */}
-                <path
-                  d="M 40 124 Q 160 120, 240 85 T 320 18"
-                  fill="none"
-                  stroke="url(#roseGlow)"
-                  strokeWidth="2"
-                  strokeDasharray="4 3"
-                  className="transition-all duration-700"
-                />
-
-                {/* Curve 2: O(N) Optimal Linear (Filled Area) */}
-                <path
-                  d="M 40 124 L 140 115 L 240 100 L 340 78 L 440 50 L 440 125 L 40 125 Z"
-                  fill="url(#emeraldArea)"
-                />
-                <path
-                  d="M 40 124 L 140 115 L 240 100 L 340 78 L 440 50"
-                  fill="none"
-                  stroke="#10B981"
-                  strokeWidth="2.5"
-                  className="transition-all duration-700"
-                />
-
-                {/* Curve 3: O(1) Constant (Flat along bottom) */}
+          <svg viewBox="0 0 460 140" className="w-full h-36 overflow-visible select-none">
+            {/* Tier Grid Lines */}
+            {COMPLEXITY_TIERS.map((tier) => (
+              <g key={tier.rank}>
                 <line
-                  x1="40"
-                  y1="120"
+                  x1="62"
+                  y1={tier.y}
                   x2="440"
-                  y2="120"
-                  stroke="#06B6D4"
-                  strokeWidth="1.8"
+                  y2={tier.y}
+                  stroke="#E2E8F0"
+                  strokeWidth="1"
                   strokeDasharray="3 3"
                 />
+                <text
+                  x="56"
+                  y={tier.y + 3}
+                  textAnchor="end"
+                  className="text-[8.5px] font-mono font-bold fill-slate-500"
+                >
+                  {tier.label}
+                </text>
+              </g>
+            ))}
 
-                {/* Student's Current Solution Pulsing Marker at N=10^4 (x=340, y=78) */}
-                <circle cx="340" cy="78" r="9" fill="#10B981" opacity="0.25" className="animate-ping" />
-                <circle cx="340" cy="78" r="5" fill="#10B981" stroke="#FFFFFF" strokeWidth="2" />
+            {/* Axes */}
+            <line x1="62" y1="16" x2="62" y2="128" stroke="#CBD5E1" strokeWidth="1.3" />
+            <line x1="62" y1="128" x2="440" y2="128" stroke="#CBD5E1" strokeWidth="1.3" />
 
-                {/* Marker Tooltip Callout */}
-                <g transform="translate(340, 52)">
-                  <rect x="-65" y="-16" width="130" height="20" rx="6" fill="#0F172A" />
-                  <polygon points="-4,4 4,4 0,8" fill="#0F172A" />
-                  <text x="0" y="-3" textAnchor="middle" className="text-[9px] font-mono font-bold fill-white">
-                    Your Code: 0.04ms (Optimal)
+            {/* Average Complexity Dashed Benchmark Line */}
+            {hasBenchmark && (
+              <line
+                x1="62"
+                y1={avgTier.y}
+                x2="440"
+                y2={avgTier.y}
+                stroke="#0891B2"
+                strokeWidth="1.8"
+                strokeDasharray="5 3"
+              />
+            )}
+
+            {/* Polyline Connecting Solved Submissions */}
+            {plottedPts.length > 1 && (
+              <path
+                d={pathD}
+                fill="none"
+                stroke="#10B981"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+
+            {/* Plotted Submission Vertices */}
+            {plottedPts.map((pt, idx) => {
+              const fill = pt.isOptimal ? '#10B981' : '#F59E0B';
+              return (
+                <g key={`${pt.problemId}-${idx}`} className="cursor-pointer">
+                  <title>
+                    {pt.problemId}: {pt.timeComp} Time • {pt.spaceComp} Space • {pt.runtimeMs}ms
+                  </title>
+                  <circle cx={pt.x} cy={pt.y} r="8" fill={fill} opacity="0.18" />
+                  <circle cx={pt.x} cy={pt.y} r="4.5" fill={fill} stroke="#FFFFFF" strokeWidth="2" />
+                  <text
+                    x={pt.x}
+                    y={pt.y - 10}
+                    textAnchor="middle"
+                    className="text-[8.5px] font-mono font-black fill-slate-800"
+                  >
+                    {pt.timeComp}
+                  </text>
+                  <text
+                    x={pt.x}
+                    y="138"
+                    textAnchor="middle"
+                    className="text-[8px] font-mono font-bold fill-slate-500"
+                  >
+                    {pt.problemId}
                   </text>
                 </g>
-              </svg>
-            </div>
-          ) : (
-            /* =============================================================
-               GRAPH MODE 2: LEETCODE-STYLE RUNTIME DISTRIBUTION BELL CURVE
-               ============================================================= */
-            <div>
-              {/* Legend */}
-              <div className="flex items-center justify-between text-[10px] font-mono font-bold px-2 pb-1.5 border-b border-slate-200/60 mb-2">
-                <span className="text-emerald-700 flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block ring-2 ring-emerald-200" />
-                  Your Submission: 4 ms (Beats 95.8% of C++ solutions)
-                </span>
-                <span className="text-cyan-700">Memory: 14.2 MB (Beats 91.2%)</span>
-              </div>
+              );
+            })}
+          </svg>
 
-              {/* Bell Curve SVG */}
-              <svg viewBox="0 0 460 140" className="w-full h-36 overflow-visible select-none">
-                <defs>
-                  <linearGradient id="bellGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor="#06B6D4" stopOpacity="0.32" />
-                    <stop offset="100%" stopColor="#06B6D4" stopOpacity="0.02" />
-                  </linearGradient>
-                </defs>
-
-                {/* Baseline */}
-                <line x1="30" y1="125" x2="440" y2="125" stroke="#CBD5E1" strokeWidth="1.5" />
-
-                {/* Smooth Gaussian Distribution Curve */}
-                <path
-                  d="M 30 125 C 90 125, 120 122, 150 90 C 180 50, 210 20, 240 20 C 270 20, 300 65, 330 95 C 360 115, 390 125, 440 125 Z"
-                  fill="url(#bellGrad)"
-                />
-                <path
-                  d="M 30 125 C 90 125, 120 122, 150 90 C 180 50, 210 20, 240 20 C 270 20, 300 65, 330 95 C 360 115, 390 125, 440 125 Z"
-                  fill="none"
-                  stroke="#0891B2"
-                  strokeWidth="2.2"
-                />
-
-                {/* Shaded Emerald Zone for Faster Solutions (left of 100px) */}
-                <path
-                  d="M 30 125 C 60 125, 80 124, 100 112 L 100 125 Z"
-                  fill="#10B981"
-                  fillOpacity="0.35"
-                />
-
-                {/* Vertical Laser Marker for Student at 4ms (x=100) */}
-                <line x1="100" y1="18" x2="100" y2="125" stroke="#059669" strokeWidth="2" strokeDasharray="3 2" />
-                <circle cx="100" cy="112" r="8" fill="#10B981" opacity="0.3" className="animate-ping" />
-                <circle cx="100" cy="112" r="4.5" fill="#059669" stroke="#FFFFFF" strokeWidth="2" />
-
-                {/* Laser Marker Top Callout */}
-                <g transform="translate(100, 22)">
-                  <rect x="-42" y="-16" width="84" height="19" rx="5" fill="#059669" />
-                  <polygon points="-3,3 3,3 0,6" fill="#059669" />
-                  <text x="0" y="-3" textAnchor="middle" className="text-[9px] font-mono font-black fill-white">
-                    You: 4 ms
-                  </text>
-                </g>
-
-                {/* X Axis Labels */}
-                <text x="100" y="137" className="text-[8px] font-mono font-bold fill-emerald-700" textAnchor="middle">4ms (You)</text>
-                <text x="240" y="137" className="text-[8px] font-mono fill-slate-400" textAnchor="middle">14ms (Avg)</text>
-                <text x="360" y="137" className="text-[8px] font-mono fill-slate-400" textAnchor="middle">28ms</text>
-                <text x="430" y="137" className="text-[8px] font-mono fill-slate-400" textAnchor="middle">40ms</text>
-              </svg>
+          {!hasBenchmark && (
+            <div className="absolute inset-0 flex items-center justify-center bg-white/75 backdrop-blur-2xs">
+              <span className="text-[11px] font-mono font-bold text-slate-500 bg-white px-3 py-1.5 rounded-full border border-slate-200 shadow-xs">
+                Submit a passing C++ solution to chart your complexity
+              </span>
             </div>
           )}
         </div>
 
-        {/* Realistic Metric Strip: 3 Clean Badges */}
+        {/* 3 Real Complexity Summary Cards (Average Time, Average Space, Optimal %) */}
         <div className="grid grid-cols-3 gap-2.5 text-center font-mono">
-          <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
-            <span className="text-[9px] text-emerald-800 font-bold block uppercase truncate">
-              Quality Score
-            </span>
-            <span className="text-base font-black text-emerald-950 block">
-              {qualityScoreText}
-            </span>
-          </div>
-
           <div className="p-2.5 rounded-xl bg-cyan-50 border border-cyan-200">
             <span className="text-[9px] text-cyan-800 font-bold block uppercase truncate">
-              Time Complexity
+              Avg Time Complexity
             </span>
-            <span className="text-xs font-black text-cyan-950 block truncate">
-              {timeComplexity}
+            <span className="text-sm font-black text-cyan-950 block truncate">
+              {hasBenchmark ? avgTimeComplexity : '—'}
             </span>
           </div>
 
           <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200">
             <span className="text-[9px] text-indigo-800 font-bold block uppercase truncate">
-              Space Complexity
+              Avg Space Complexity
             </span>
-            <span className="text-xs font-black text-indigo-950 block truncate">
-              {spaceComplexity}
+            <span className="text-sm font-black text-indigo-950 block truncate">
+              {hasBenchmark ? avgSpaceComplexity : '—'}
+            </span>
+          </div>
+
+          <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+            <span className="text-[9px] text-emerald-800 font-bold block uppercase truncate">
+              Optimal Big-O Rate
+            </span>
+            <span className="text-sm font-black text-emerald-950 block">
+              {optimalRateText}
             </span>
           </div>
         </div>
 
-        {/* Progress Bars */}
-        <div className="space-y-2 pt-1 text-xs font-mono">
-          <div>
-            <div className="flex items-center justify-between text-[10px] mb-0.5">
-              <span className="text-slate-600 font-bold">Optimal Big-O Compliance</span>
-              <span className="text-emerald-700 font-black">{optimalRateText}</span>
-            </div>
-            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-emerald-500 rounded-full transition-all duration-700"
-                style={{ width: `${optimalRate ?? 0}%` }}
-              />
-            </div>
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between text-[10px] mb-0.5">
-              <span className="text-slate-600 font-bold">Memory &amp; Cache Locality</span>
-              <span className="text-cyan-700 font-black">{hasBenchmark ? '94%' : '—'}</span>
-            </div>
-            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-cyan-500 rounded-full transition-all duration-700"
-                style={{ width: `${cacheLocalityRate}%` }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Footer Navigation */}
-        <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+        {/* Footer with Latest Solved Problem Breakdown */}
+        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
           <span className="text-[10px] font-mono text-slate-500 font-semibold truncate">
-            Verified: Zero recursion overflow &bull; O(1) heap
+            {latestSummary}
           </span>
           <button
             onClick={onOpenLab}
@@ -827,232 +1006,13 @@ const CodeQualityComplexityGraph: React.FC<{
 };
 
 // =========================================================================
-// 4. LEARNING PROGRESS SPLINE GROWTH CHART
-// =========================================================================
-const LearningProgressChart: React.FC<{
-  totalHours: number;
-  completedLessons: number;
-  masteredConcepts: number;
-}> = ({ totalHours, completedLessons, masteredConcepts }) => {
-  const [timeRange, setTimeRange] = useState<'week' | 'month' | 'year'>('month');
-
-  const points = useMemo(() => {
-    if (timeRange === 'week') {
-      return [
-        { label: 'Mon', h: totalHours * 0.1, c: Math.round(completedLessons * 0.2), s: Math.round(masteredConcepts * 0.1) },
-        { label: 'Tue', h: totalHours * 0.2, c: Math.round(completedLessons * 0.3), s: Math.round(masteredConcepts * 0.2) },
-        { label: 'Wed', h: totalHours * 0.35, c: Math.round(completedLessons * 0.4), s: Math.round(masteredConcepts * 0.3) },
-        { label: 'Thu', h: totalHours * 0.5, c: Math.round(completedLessons * 0.6), s: Math.round(masteredConcepts * 0.5) },
-        { label: 'Fri', h: totalHours * 0.65, c: Math.round(completedLessons * 0.7), s: Math.round(masteredConcepts * 0.7) },
-        { label: 'Sat', h: totalHours * 0.85, c: Math.round(completedLessons * 0.9), s: Math.round(masteredConcepts * 0.85) },
-        { label: 'Sun', h: totalHours, c: completedLessons, s: masteredConcepts }
-      ];
-    } else if (timeRange === 'month') {
-      return [
-        { label: 'W1', h: totalHours * 0.15, c: Math.round(completedLessons * 0.2), s: Math.round(masteredConcepts * 0.2) },
-        { label: 'W2', h: totalHours * 0.35, c: Math.round(completedLessons * 0.4), s: Math.round(masteredConcepts * 0.35) },
-        { label: 'W3', h: totalHours * 0.65, c: Math.round(completedLessons * 0.7), s: Math.round(masteredConcepts * 0.7) },
-        { label: 'W4', h: totalHours, c: completedLessons, s: masteredConcepts }
-      ];
-    } else {
-      return [
-        { label: 'Q1', h: totalHours * 0.2, c: Math.round(completedLessons * 0.2), s: Math.round(masteredConcepts * 0.2) },
-        { label: 'Q2', h: totalHours * 0.45, c: Math.round(completedLessons * 0.5), s: Math.round(masteredConcepts * 0.45) },
-        { label: 'Q3', h: totalHours * 0.75, c: Math.round(completedLessons * 0.8), s: Math.round(masteredConcepts * 0.75) },
-        { label: 'Q4', h: totalHours, c: completedLessons, s: masteredConcepts }
-      ];
-    }
-  }, [timeRange, totalHours, completedLessons, masteredConcepts]);
-
-  const width = 600;
-  const height = 180;
-  const padding = 35;
-
-  const maxVal = Math.max(10, completedLessons * 1.5, masteredConcepts * 1.5, totalHours * 4);
-
-  const getCoords = (idx: number, val: number) => {
-    const x = padding + (idx / (points.length - 1)) * (width - padding * 2);
-    const y = height - padding - (val / maxVal) * (height - padding * 2);
-    return { x, y };
-  };
-
-  const buildPath = (key: 'h' | 'c' | 's') => {
-    return points
-      .map((pt, i) => {
-        const coords = getCoords(i, pt[key]);
-        return `${i === 0 ? 'M' : 'L'} ${coords.x} ${coords.y}`;
-      })
-      .join(' ');
-  };
-
-  const hasActivity = totalHours > 0 || completedLessons > 0 || masteredConcepts > 0;
-
-  return (
-    <div className="lightning-border-rainbow">
-      <div className="lightning-inner-lg p-6 sm:p-7 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-          <div className="space-y-0.5">
-            <h4 className="text-xs font-mono font-black uppercase tracking-wider text-slate-900">
-              Learning Progress Growth Curves
-            </h4>
-            <p className="text-[11px] text-slate-500 font-semibold">
-              Track theoretical lessons, practical skills, and practice time over time.
-            </p>
-          </div>
-
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-mono font-bold self-start sm:self-auto">
-            {(['week', 'month', 'year'] as const).map((r) => (
-              <button
-                key={r}
-                onClick={() => setTimeRange(r)}
-                className={`px-3 py-1 rounded-lg capitalize transition-all cursor-pointer ${timeRange === r
-                  ? 'bg-white text-slate-950 font-black shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-                  }`}
-              >
-                {r}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-3 gap-3">
-          <div className="p-3 bg-emerald-50/60 rounded-2xl border border-emerald-200">
-            <span className="text-[10px] font-mono text-emerald-800 font-bold block uppercase">
-              Total Hours
-            </span>
-            <span className="text-xl font-black font-mono text-slate-950 mt-0.5 block">
-              {totalHours > 0 ? `${totalHours.toFixed(1)}h` : '0.0h'}
-            </span>
-            <span className="text-[9px] font-mono text-emerald-700 font-semibold">
-              Real tracked practice time
-            </span>
-          </div>
-
-          <div className="p-3 bg-cyan-50/60 rounded-2xl border border-cyan-200">
-            <span className="text-[10px] font-mono text-cyan-800 font-bold block uppercase">
-              Lessons Done
-            </span>
-            <span className="text-xl font-black font-mono text-slate-950 mt-0.5 block">
-              {completedLessons}
-            </span>
-            <span className="text-[9px] font-mono text-cyan-700 font-semibold">
-              Across 5 linear modules
-            </span>
-          </div>
-
-          <div className="p-3 bg-indigo-50/60 rounded-2xl border border-indigo-200">
-            <span className="text-[10px] font-mono text-indigo-800 font-bold block uppercase">
-              Skills Mastered
-            </span>
-            <span className="text-xl font-black font-mono text-slate-950 mt-0.5 block">
-              {masteredConcepts}
-            </span>
-            <span className="text-[9px] font-mono text-indigo-700 font-semibold">
-              Verified concept nodes
-            </span>
-          </div>
-        </div>
-
-        <div className="relative w-full overflow-hidden bg-slate-50/70 p-3 rounded-2xl border border-slate-200">
-          <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto overflow-visible">
-            {[0.25, 0.5, 0.75, 1.0].map((frac, idx) => {
-              const y = height - padding - frac * (height - padding * 2);
-              return (
-                <line
-                  key={idx}
-                  x1={padding}
-                  y1={y}
-                  x2={width - padding}
-                  y2={y}
-                  stroke="#E2E8F0"
-                  strokeWidth="1"
-                  strokeDasharray="3,3"
-                />
-              );
-            })}
-
-            <path
-              d={buildPath('c')}
-              fill="none"
-              stroke="#059669"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-
-            <path
-              d={buildPath('s')}
-              fill="none"
-              stroke="#0284C7"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-
-            <path
-              d={buildPath('h')}
-              fill="none"
-              stroke="#6366F1"
-              strokeWidth="2.5"
-              strokeDasharray="4,4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-
-            {points.map((pt, i) => {
-              const coords = getCoords(i, pt.c);
-              return (
-                <g key={i}>
-                  <circle cx={coords.x} cy={coords.y} r="4" fill="#059669" stroke="#FFF" strokeWidth="2" />
-                  <text
-                    x={coords.x}
-                    y={height - 12}
-                    textAnchor="middle"
-                    className="text-[10px] font-mono font-bold fill-slate-500"
-                  >
-                    {pt.label}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-
-          {!hasActivity && (
-            <div className="absolute inset-0 flex items-center justify-center bg-white/70 backdrop-blur-2xs">
-              <span className="text-xs font-mono font-bold text-slate-500 bg-white px-3 py-1.5 rounded-full border border-slate-200 shadow-xs">
-                Complete lessons in Learning Path to generate your learning curve
-              </span>
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center justify-center gap-6 text-[11px] font-mono pt-1">
-          <div className="flex items-center gap-2">
-            <span className="w-3 h-1 bg-emerald-600 rounded-full" />
-            <span className="text-slate-700 font-bold">Lessons Completed</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-3 h-1 bg-cyan-600 rounded-full" />
-            <span className="text-slate-700 font-bold">Skills Mastered</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-3 h-1 bg-indigo-500 rounded-full border-t border-dashed border-indigo-700" />
-            <span className="text-slate-700 font-bold">Learning Hours</span>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-// =========================================================================
 // MAIN DASHBOARD VIEW
 // =========================================================================
 export const DashboardView: React.FC<DashboardViewProps> = ({
   data,
   onNavigateTab,
   onCompleteOnboarding,
+  onDowngradeTopics,
   onResetLevel,
   isOpenChooseLevel,
   onCloseChooseLevel
@@ -1067,93 +1027,241 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
   const safeData = data || ({} as any);
 
-  const chosenLevelMeta = useMemo(() => {
-    const lvl = safeData.onboardingProfile?.level;
-    if (lvl === 'fresher') {
-      return {
-        label: 'Beginner',
-        badgeClass: 'text-emerald-800 bg-emerald-50 border-emerald-200'
-      };
-    }
-    if (lvl === 'familiar') {
-      return {
-        label: 'Familiar',
-        badgeClass: 'text-cyan-800 bg-cyan-50 border-cyan-200'
-      };
-    }
-    if (lvl === 'intermediate') {
-      return {
-        label: 'Intermediate',
-        badgeClass: 'text-indigo-800 bg-indigo-50 border-indigo-200'
-      };
-    }
-    if (lvl === 'advanced') {
-      return {
-        label: 'Advanced',
-        badgeClass: 'text-amber-800 bg-amber-50 border-amber-200'
-      };
-    }
-    return {
-      label: 'Set Level',
-      badgeClass: 'text-slate-700 bg-slate-100 border-slate-200'
-    };
-  }, [safeData.onboardingProfile?.level]);
+  const userScope = safeData.email || safeData.studentId;
+  const completedNotes = useMemo(() => loadCompletedNotes(userScope), [userScope, safeData]);
+  const solvedProblemIds = useMemo(() => loadSolvedProblemIds(userScope), [userScope, safeData]);
+  const practiceStore = useMemo(() => loadTopicPracticeScoped(userScope), [userScope, safeData]);
+
+  const calibrationLockState = useMemo(
+    () =>
+      getCalibrationLockState(safeData, {
+        completedNotes,
+        solvedProblemIds,
+        practiceStore
+      }),
+    [safeData, completedNotes, solvedProblemIds, practiceStore]
+  );
 
   const mapSummary = useMemo(() => {
-    let completedNotes: Record<string, boolean> = {};
-    let solvedProblemIds: string[] = [];
-    try {
-      const savedNotes = localStorage.getItem('algopath_completed_notes_v1');
-      if (savedNotes) completedNotes = JSON.parse(savedNotes);
-    } catch (_) {}
-    try {
-      const savedSolved = localStorage.getItem('traceon_solved_problem_ids');
-      if (savedSolved) solvedProblemIds = JSON.parse(savedSolved);
-    } catch (_) {}
     return computeAllNodeProgress({
       dashboardData: safeData,
       completedNotes,
-      practiceStore: loadTopicPracticeStore(),
+      practiceStore,
       solvedProblemIds
     });
-  }, [safeData]);
+  }, [safeData, completedNotes, practiceStore, solvedProblemIds]);
 
-  const evalAttempts = (safeData.recentAssessments || []) as any[];
-  const passedEvalCount = evalAttempts.filter(
-    (a) => (a?.scorePercentage ?? a?.score ?? 0) >= 80
-  ).length;
+  const chosenLevelMeta = useMemo(
+    () =>
+      computeProgressedLevel(
+        safeData.onboardingProfile?.level,
+        mapSummary.summaryCounts.done
+      ),
+    [safeData.onboardingProfile?.level, mapSummary.summaryCounts.done]
+  );
 
-  const totalCompletedLessons = (safeData.moduleMetrics || []).reduce(
-    (acc: number, m: any) => acc + (m?.completedLessons || 0),
+  const [dbSubmissions, setDbSubmissions] = useState<CodingSubmissionRow[]>([]);
+  const [problemsCatalog, setProblemsCatalog] = useState<PlacementProblem[]>(PLACEMENT_QUESTION_BANK);
+
+  const totalLoggedActions = (safeData.activityHistory || []).reduce(
+    (sum: number, h: any) => sum + (h?.count || 0),
     0
   );
 
-  const totalHours = (safeData.activityHistory || []).reduce(
-    (sum: number, h: any) => sum + (h?.hours || 0),
-    0
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([fetchAllStudentSubmissions(), fetchPublishedProblems()])
+      .then(([subs, catalogRes]) => {
+        if (cancelled) return;
+        if (Array.isArray(subs)) setDbSubmissions(subs);
+        if (catalogRes?.problems?.length > 0) setProblemsCatalog(catalogRes.problems);
+      })
+      .catch(() => { });
+    return () => {
+      cancelled = true;
+    };
+  }, [userScope, safeData.codingStats?.totalSolved, safeData.solvedProblemIds?.length, totalLoggedActions]);
+
+  // Compute authoritative Coding Hub stats directly from Supabase `coding_submissions` + solved catalog
+  const liveCodingMetrics = useMemo(() => {
+    const base = safeData.codingStats || {
+      totalSolved: 0,
+      totalAvailable: 60,
+      easyCount: 0,
+      mediumCount: 0,
+      hardCount: 0,
+      acceptanceRate: null,
+      compilationPassRate: null,
+      codeQualityScore: null,
+      optimalComplexityRate: null
+    };
+
+    const mergedSolvedSet = new Set<string>([
+      ...(safeData.solvedProblemIds || []),
+      ...(solvedProblemIds || [])
+    ]);
+    dbSubmissions.forEach((s) => {
+      if (s.status === 'accepted' && s.problemId) {
+        mergedSolvedSet.add(s.problemId);
+      }
+    });
+
+    let easyCount = 0;
+    let mediumCount = 0;
+    let hardCount = 0;
+    let totalEasy = 0;
+    let totalMedium = 0;
+    let totalHard = 0;
+
+    problemsCatalog.forEach((p) => {
+      if (p.difficulty === 'Beginner') totalEasy += 1;
+      else if (p.difficulty === 'Intermediate') totalMedium += 1;
+      else totalHard += 1;
+
+      if (mergedSolvedSet.has(p.id)) {
+        if (p.difficulty === 'Beginner') easyCount += 1;
+        else if (p.difficulty === 'Intermediate') mediumCount += 1;
+        else hardCount += 1;
+      }
+    });
+
+    const totalSolved = Math.max(mergedSolvedSet.size, base.totalSolved || 0);
+    const totalAvailable = problemsCatalog.length || 60;
+    const totalSubmissions = dbSubmissions.length;
+    const acceptedSubmissions = dbSubmissions.filter((s) => s.status === 'accepted').length;
+    const cleanCompiled = dbSubmissions.filter((s) => s.status !== 'compilation_error').length;
+    const optimalAccepted = dbSubmissions.filter((s) => s.status === 'accepted' && s.isOptimal).length;
+
+    const acceptanceRate =
+      totalSubmissions > 0
+        ? Math.round((acceptedSubmissions / totalSubmissions) * 100)
+        : base.acceptanceRate;
+    const compilationPassRate =
+      totalSubmissions > 0
+        ? Math.round((cleanCompiled / totalSubmissions) * 100)
+        : base.compilationPassRate;
+    const optimalComplexityRate =
+      acceptedSubmissions > 0
+        ? Math.round((optimalAccepted / acceptedSubmissions) * 100)
+        : base.optimalComplexityRate;
+
+    const avgRuntimeMs =
+      acceptedSubmissions > 0
+        ? Math.round(
+          dbSubmissions
+            .filter((s) => s.status === 'accepted')
+            .reduce((acc, s) => acc + (s.executionTimeMs || 0), 0) / acceptedSubmissions
+        )
+        : null;
+
+    return {
+      ...base,
+      totalSolved,
+      totalAvailable,
+      easyCount: mergedSolvedSet.size > 0 ? easyCount : base.easyCount,
+      mediumCount: mergedSolvedSet.size > 0 ? mediumCount : base.mediumCount,
+      hardCount: mergedSolvedSet.size > 0 ? hardCount : base.hardCount,
+      totalEasy: totalEasy || 24,
+      totalMedium: totalMedium || 24,
+      totalHard: totalHard || 12,
+      totalSubmissions,
+      acceptedSubmissions,
+      avgRuntimeMs,
+      acceptanceRate,
+      compilationPassRate,
+      optimalComplexityRate,
+      codeQualityScore: optimalComplexityRate ?? base.codeQualityScore
+    };
+  }, [safeData.codingStats, safeData.solvedProblemIds, solvedProblemIds, dbSubmissions, problemsCatalog]);
+
+  const codingStats = liveCodingMetrics;
+
+  const skillMapSnapshot = useMemo(
+    () =>
+      buildSkillMapSnapshot({
+        problemsCatalog,
+        solvedProblemIds: Array.from(
+          new Set([...(safeData.solvedProblemIds || []), ...(solvedProblemIds || [])])
+        ),
+        completedNotes,
+        practiceStore,
+        nodeProgress: mapSummary.nodeProgress,
+        submissions: dbSubmissions,
+        onboardingProfile: safeData.onboardingProfile
+      }),
+    [problemsCatalog, safeData.solvedProblemIds, solvedProblemIds, completedNotes, practiceStore, mapSummary.nodeProgress, dbSubmissions, safeData.onboardingProfile]
   );
 
-  const codingStats = safeData.codingStats || {
-    totalSolved: 0,
-    totalAvailable: 42,
-    easyCount: 0,
-    mediumCount: 0,
-    hardCount: 0,
-    acceptanceRate: null,
-    compilationPassRate: null,
-    codeQualityScore: null,
-    optimalComplexityRate: null
-  };
+  const recommendation = useMemo(() => {
+    const onboarding = safeData.onboardingProfile;
+    if (!onboarding) {
+      return {
+        module: 'Onboarding Calibration',
+        topic: 'Choose Your Starting Level (3 Steps)',
+        whyRecommended:
+          'Select your experience level, studied DSA topics, and topic confidence to unlock your personalized Concept Map path.',
+        weaknessAddressed:
+          'No initial calibration set yet — your starting skill baseline and topic openings are unconfigured.',
+        concreteEvidence:
+          'Uncalibrated profile • 0 topics configured • Complete the 3-step calibration to generate your guided path.'
+      };
+    }
 
-  const recommendation = safeData.recommendation || {
-    topic: 'Variables, Memory & Data Types (F01)',
-    module: 'Programming Foundations',
-    dimension: 'theory',
-    whyRecommended: 'Begin your journey with fundamental data types and pointer basics.',
-    weaknessAddressed: 'Core memory models and static typing.',
-    concreteEvidence: 'Diagnostic baseline onboarding.',
-    estimatedMinutes: 15
-  };
+    const recNodeId = mapSummary.recommendedNodeId || 'F01';
+    const recNode = mapSummary.nodeProgress[recNodeId];
+    const nodeTitle = NODE_TITLES[recNodeId] || recNodeId;
+    const modInfo = getNodeModuleInfo(recNodeId);
+    const { guidanceSummary } = mapSummary;
+
+    const levelLabel = onboarding.level.charAt(0).toUpperCase() + onboarding.level.slice(1);
+    const selectedCount = onboarding.selectedTopics?.length || 0;
+    const queueLabel =
+      guidanceSummary.nextStepsQueue.length > 0
+        ? guidanceSummary.nextStepsQueue.slice(0, 4).join(' → ')
+        : recNodeId;
+
+    let weaknessAddressed = '';
+    if (recNode?.evalScore !== null && recNode?.evalScore !== undefined && recNode.evalScore < 80) {
+      weaknessAddressed = `${recNodeId} (${nodeTitle}) scored ${recNode.evalScore}% on Graded Evaluation — review weak concepts and retake for >= 80% Mastery.`;
+    } else if (recNode?.weakConceptNames && recNode.weakConceptNames.length > 0) {
+      weaknessAddressed = `Weak concepts detected in ${recNodeId}: ${recNode.weakConceptNames.join(', ')}.`;
+    } else if (recNode?.onboardingConfidence === 'needs_revision') {
+      weaknessAddressed = `Marked "Needs Revision" in your ${levelLabel} setup for ${modInfo.label}. Focus on fundamentals in ${recNodeId} first.`;
+    } else if (
+      recNode?.onboardingConfidence === 'solve_basic' ||
+      recNode?.onboardingConfidence === 'solve_complex'
+    ) {
+      weaknessAddressed = `Self-rated "${recNode.onboardingConfidence.replace('_', ' ')}" for ${modInfo.label} — verify with a >= 80% Graded Evaluation on ${recNodeId} to unlock dependent nodes.`;
+    } else if (onboarding.isFresher) {
+      weaknessAddressed = `Fresher progression gate at ${recNodeId} (${nodeTitle}) — master prerequisites before advancing.`;
+    } else {
+      weaknessAddressed = `Next unverified node on your ${levelLabel} path: ${recNodeId} (${nodeTitle}).`;
+    }
+
+    const nodeStatsParts = [
+      recNode ? `Note: ${recNode.noteCompleted ? 'Completed' : 'Pending'}` : null,
+      recNode && recNode.practiceTotal > 0
+        ? `Practice: ${recNode.practiceAttempts > 0 ? `${recNode.practiceGotIt}/${recNode.practiceTotal} got it` : 'Not attempted'}`
+        : null,
+      recNode ? `Eval: ${recNode.evalScore !== null ? `${recNode.evalScore}%` : 'Pending'}` : null,
+      recNode && recNode.codingSolved > 0 ? `Coding: ${recNode.codingSolved} solved` : null
+    ].filter(Boolean);
+
+    const concreteEvidence = `${levelLabel} (${onboarding.isFresher
+        ? 'guided from F01'
+        : selectedCount > 0
+          ? `${selectedCount} topics selected`
+          : '0 DSA topics selected'
+      }) • ${nodeStatsParts.join(' • ')} • Path Queue: ${queueLabel}`;
+
+    return {
+      module: `${modInfo.label} • ${guidanceSummary.trackLabel}`,
+      topic: `${recNodeId}: ${nodeTitle}`,
+      whyRecommended: guidanceSummary.ruleExplanation,
+      weaknessAddressed,
+      concreteEvidence
+    };
+  }, [safeData.onboardingProfile, mapSummary]);
 
   return (
     <div className="flex-1 py-8 px-6 sm:px-10 max-w-7xl mx-auto w-full space-y-8 animate-in fade-in duration-300 font-sans">
@@ -1176,65 +1284,50 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             Welcome back, <span className="text-emerald-600">{safeData.name || 'Learner'}</span>
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 font-medium">
-            Live algorithmic progress, verified concept mastery, and daily consistency synced with Supabase.
+            Track your algorithmic progress, verified concept mastery, and daily consistency.
           </p>
         </div>
 
-        {/* Right side aligned with "Welcome back, {name}": Choose Starting Level Button */}
+        {/* Right side aligned with "Welcome back, {name}": Choose Starting Level / Locked Tier Button */}
         <div className="flex items-center gap-3 flex-shrink-0">
           <button
             onClick={() => setShowChooseLevelModal(true)}
-            className="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-600 hover:to-teal-700 text-white font-mono font-bold text-xs flex items-center gap-2 shadow-md shadow-emerald-500/25 transition-all cursor-pointer hover:scale-[1.02] active:scale-[0.98] border border-emerald-400/40"
-            title="Click to select your level, studied topics, and confidence"
+            className={`px-4 py-2.5 rounded-2xl font-mono font-bold text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer hover:scale-[1.02] active:scale-[0.98] border ${calibrationLockState.isLocked
+                ? 'bg-slate-900 hover:bg-slate-800 text-white border-slate-700 shadow-slate-900/15'
+                : 'bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-600 hover:to-teal-700 text-white border-emerald-400/40 shadow-emerald-500/25'
+              }`}
+            title={
+              calibrationLockState.isLocked
+                ? 'Starting path is locked — click to view your selected level & topics'
+                : 'Click to select your level, studied topics, and confidence'
+            }
           >
-            <Sparkles className="w-4 h-4 text-emerald-100" />
-            <span>{safeData.onboardingProfile ? safeData.levelBadge : '✨ Choose Your Level'}</span>
+            <Sparkles className="w-4 h-4 text-emerald-300" />
+            <span>
+              {calibrationLockState.isLocked
+                ? `${safeData.levelBadge} • Locked`
+                : '✨ Choose Your Level'}
+            </span>
           </button>
         </div>
       </div>
 
       {/* =====================================================================
-          2. TOP GAMIFIED 5-KPI METRIC ROW
+          2. TOP GAMIFIED 4-KPI METRIC ROW
           ===================================================================== */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
 
-        {/* KPI 1: TOTAL SOLVED */}
-        <div className="lightning-border-emerald">
-          <div className="lightning-inner p-4 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-mono font-black uppercase text-slate-500">
-                TOTAL SOLVED
-              </span>
-              <Code2 className="w-4 h-4 text-emerald-600" />
-            </div>
-            <div className="text-3xl font-black font-mono text-slate-950">
-              {codingStats.totalSolved}
-            </div>
-            <div className="text-[10px] font-mono text-slate-600 font-semibold truncate">
-              {codingStats.totalSolved > 0
-                ? `${codingStats.totalSolved} of ${codingStats.totalAvailable} challenges`
-                : 'No problems solved yet'}
-            </div>
-          </div>
-        </div>
-
-        {/* KPI 2: CHOSEN LEVEL & XP RANK */}
+        {/* KPI 1: PROGRESSED LEVEL & ALGOTOKEN RANK */}
         <div
-          onClick={() => setShowChooseLevelModal(true)}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') setShowChooseLevelModal(true);
-          }}
-          title="Click to choose or update your starting level & topics"
-          className="lightning-border-cyan cursor-pointer group"
+          title={`Level: ${chosenLevelMeta.label} (${chosenLevelMeta.nextMilestoneLabel}) • Rank ${safeData.level ?? 1} from AlgoTokens`}
+          className="lightning-border-cyan"
         >
           <div className="lightning-inner p-4 space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-mono font-black uppercase text-slate-500">
                 LEVEL &amp; RANK
               </span>
-              <Award className="w-4 h-4 text-cyan-600 group-hover:scale-110 transition-transform" />
+              <Award className="w-4 h-4 text-cyan-600" />
             </div>
             <div className="flex items-baseline justify-between gap-1.5">
               <span className="text-2xl font-black font-mono text-slate-950 truncate">
@@ -1246,7 +1339,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Rank {safeData.level ?? 1}
               </span>
             </div>
-            {/* XP Progress Bar */}
+            {/* AlgoTokens Rank Progress Bar */}
             <div className="space-y-1">
               <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
                 <div
@@ -1255,7 +1348,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 />
               </div>
               <span className="text-[9px] font-mono text-slate-500 block truncate">
-                {safeData.xp ?? 0}/{safeData.xpToNextLevel || 100} XP &bull; Next Rank {(safeData.level ?? 1) + 1}
+                {safeData.xp ?? 0}/{safeData.xpToNextLevel || 100} Tokens to Rank {(safeData.level ?? 1) + 1} &bull; {chosenLevelMeta.nextMilestoneLabel}
               </span>
             </div>
           </div>
@@ -1282,9 +1375,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* KPI 4: ALGOTOKENS (MILESTONE REWARDS) */}
+        {/* KPI 3: ALGOTOKENS (SINGLE CURRENCY DRIVING RANK) */}
         <div
-          title="Earned from completing notes, practice drills, coding labs, graded evals, and rank ups"
+          title="Earned from Notes (+15), Practice (+10), Coding Solves (+40), and Graded Evals (+50) — levels up your Rank"
           className="lightning-border-rainbow"
         >
           <div className="lightning-inner p-4 space-y-1.5">
@@ -1298,28 +1391,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {safeData.coins ?? 20}
             </div>
             <div className="text-[10px] font-mono text-amber-800 font-semibold truncate">
-              Milestone Credits &bull; {safeData.totalXp ?? safeData.xp ?? 0} XP
+              Powers Rank Progression &bull; Rank {safeData.level ?? 1}
             </div>
           </div>
         </div>
 
-        {/* KPI 5: VERIFIED MASTERY (CONCEPT GRAPH NODES VERIFIED >= 80%) */}
+        {/* KPI 4: VERIFIED MASTERY (CONCEPT GRAPH NODES VERIFIED >= 80%, NON-CLICKABLE) */}
         <div
-          onClick={() => onNavigateTab('concept-maps')}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') onNavigateTab('concept-maps');
-          }}
-          title="Open Concept Map to verify unlocked nodes via Graded Evaluations (>= 80%)"
-          className="lightning-border-emerald col-span-2 sm:col-span-1 cursor-pointer group"
+          title="Concept Map nodes verified with Graded Evaluations (>= 80%)"
+          className="lightning-border-emerald"
         >
           <div className="lightning-inner p-4 space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-mono font-black uppercase text-slate-500">
                 VERIFIED MASTERY
               </span>
-              <Trophy className="w-4 h-4 text-emerald-600 group-hover:scale-110 transition-transform" />
+              <Trophy className="w-4 h-4 text-emerald-600" />
             </div>
             <div className="flex items-baseline gap-2">
               <span className="text-3xl font-black font-mono text-slate-950">
@@ -1363,10 +1450,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
               <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold">
                 <span className="bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded border border-emerald-200">
-                  Host GCC Verified
-                </span>
-                <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">
-                  g++ 16.1.0 C++17
+                  C++17 Verified
                 </span>
               </div>
             </div>
@@ -1392,7 +1476,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       fill="none"
                       stroke="#10B981"
                       strokeWidth="10"
-                      strokeDasharray={`${(codingStats.totalSolved / (codingStats.totalAvailable || 42)) * 251.2} 251.2`}
+                      strokeDasharray={`${(codingStats.totalSolved / (codingStats.totalAvailable || 60)) * 251.2} 251.2`}
                       strokeLinecap="round"
                       className="transition-all duration-700"
                     />
@@ -1409,10 +1493,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                 <div className="space-y-0.5 text-xs font-mono">
                   <span className="text-slate-500 font-bold block text-[10px]">Total Available</span>
-                  <span className="text-slate-900 font-black text-xs block">42 Challenges</span>
+                  <span className="text-slate-900 font-black text-xs block">{codingStats.totalAvailable} Challenges</span>
                   <span className="text-[10px] text-emerald-700 font-bold block">
                     {codingStats.totalSolved > 0
-                      ? `${Math.round((codingStats.totalSolved / 42) * 100)}% Completed`
+                      ? `${Math.round((codingStats.totalSolved / (codingStats.totalAvailable || 60)) * 100)}% Completed`
                       : '0% Completed'}
                   </span>
                 </div>
@@ -1423,12 +1507,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div>
                   <div className="flex items-center justify-between text-[10px] mb-0.5">
                     <span className="text-emerald-700 font-bold">Easy</span>
-                    <span className="font-black text-slate-800">{codingStats.easyCount} / 14</span>
+                    <span className="font-black text-slate-800">{codingStats.easyCount} / {codingStats.totalEasy}</span>
                   </div>
                   <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-emerald-500 rounded-full transition-all duration-700"
-                      style={{ width: `${Math.min(100, (codingStats.easyCount / 14) * 100)}%` }}
+                      style={{ width: `${Math.min(100, (codingStats.easyCount / (codingStats.totalEasy || 24)) * 100)}%` }}
                     />
                   </div>
                 </div>
@@ -1436,12 +1520,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div>
                   <div className="flex items-center justify-between text-[10px] mb-0.5">
                     <span className="text-amber-700 font-bold">Medium</span>
-                    <span className="font-black text-slate-800">{codingStats.mediumCount} / 18</span>
+                    <span className="font-black text-slate-800">{codingStats.mediumCount} / {codingStats.totalMedium}</span>
                   </div>
                   <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-amber-500 rounded-full transition-all duration-700"
-                      style={{ width: `${Math.min(100, (codingStats.mediumCount / 18) * 100)}%` }}
+                      style={{ width: `${Math.min(100, (codingStats.mediumCount / (codingStats.totalMedium || 24)) * 100)}%` }}
                     />
                   </div>
                 </div>
@@ -1449,19 +1533,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div>
                   <div className="flex items-center justify-between text-[10px] mb-0.5">
                     <span className="text-rose-700 font-bold">Hard</span>
-                    <span className="font-black text-slate-800">{codingStats.hardCount} / 10</span>
+                    <span className="font-black text-slate-800">{codingStats.hardCount} / {codingStats.totalHard}</span>
                   </div>
                   <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-rose-500 rounded-full transition-all duration-700"
-                      style={{ width: `${Math.min(100, (codingStats.hardCount / 10) * 100)}%` }}
+                      style={{ width: `${Math.min(100, (codingStats.hardCount / (codingStats.totalHard || 12)) * 100)}%` }}
                     />
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* 4 Real Performance Metric Cards (2x2 Grid, Zero Fake Data) */}
+            {/* 4 Real Coding Execution Metric Cards (Zero Redundancy with Verified Mastery KPI) */}
             <div className="grid grid-cols-2 gap-2.5 font-mono">
               <div className="p-3 rounded-2xl bg-cyan-50/60 border border-cyan-200 flex items-center justify-between">
                 <div className="space-y-0.5">
@@ -1469,7 +1553,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     Acceptance Rate
                   </span>
                   <span className="text-[10px] text-slate-500 font-semibold block truncate">
-                    {codingStats.acceptanceRate !== null ? 'Successful test runs' : 'No submissions yet'}
+                    {codingStats.totalSubmissions > 0
+                      ? `${codingStats.acceptedSubmissions} of ${codingStats.totalSubmissions} accepted`
+                      : codingStats.acceptanceRate !== null
+                        ? 'Successful test runs'
+                        : 'No submissions yet'}
                   </span>
                 </div>
                 <span className="text-xl font-black text-cyan-900">
@@ -1483,7 +1571,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     Compilation Rate
                   </span>
                   <span className="text-[10px] text-slate-500 font-semibold block truncate">
-                    {codingStats.compilationPassRate !== null ? 'Clean builds' : 'No submissions yet'}
+                    {codingStats.compilationPassRate !== null ? 'Clean C++17 builds' : 'No submissions yet'}
                   </span>
                 </div>
                 <span className="text-xl font-black text-emerald-900">
@@ -1491,33 +1579,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </span>
               </div>
 
-              <div className="p-3 rounded-2xl bg-amber-50/60 border border-amber-200 flex items-center justify-between">
+              <div className="p-3 rounded-2xl bg-slate-50/90 border border-slate-200 flex items-center justify-between">
                 <div className="space-y-0.5">
-                  <span className="text-[9px] uppercase text-amber-800 font-bold block">
-                    Graded Evals Passed
+                  <span className="text-[9px] uppercase text-slate-700 font-bold block">
+                    Total Submissions
                   </span>
-                  <span className="text-[10px] text-amber-700 font-semibold block truncate">
-                    {evalAttempts.length > 0
-                      ? `${passedEvalCount} of ${evalAttempts.length} verified ≥ 80%`
-                      : 'Pass ≥ 80% to master nodes'}
+                  <span className="text-[10px] text-slate-500 font-semibold block truncate">
+                    {codingStats.avgRuntimeMs !== null
+                      ? `Avg ${codingStats.avgRuntimeMs} ms runtime`
+                      : codingStats.totalSubmissions > 0
+                        ? 'Evaluated runs logged'
+                        : 'Run & submit in Lab'}
                   </span>
                 </div>
-                <span className="text-xl font-black text-amber-900">
-                  {passedEvalCount}
+                <span className="text-xl font-black text-slate-900">
+                  {codingStats.totalSubmissions}
                 </span>
               </div>
 
               <div className="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200 flex items-center justify-between">
                 <div className="space-y-0.5">
                   <span className="text-[9px] uppercase text-indigo-800 font-bold block">
-                    Code Quality
+                    Optimal Big-O Rate
                   </span>
                   <span className="text-[10px] text-indigo-700 font-semibold block truncate">
-                    {codingStats.codeQualityScore !== null ? 'Optimal Big-O verified' : 'Pending evaluation'}
+                    {codingStats.optimalComplexityRate !== null ? 'Complexity verified' : 'Pending accepted run'}
                   </span>
                 </div>
                 <span className="text-xl font-black text-indigo-900">
-                  {codingStats.codeQualityScore !== null ? `${codingStats.codeQualityScore}%` : '—'}
+                  {codingStats.optimalComplexityRate !== null ? `${codingStats.optimalComplexityRate}%` : '—'}
                 </span>
               </div>
             </div>
@@ -1533,33 +1623,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
               <span className="text-[10px] font-mono text-slate-500 font-semibold">
-                Execution tested via Native g++ 16.1.0 Engine
+                Evaluated on C++17 Online Judge
               </span>
             </div>
 
           </div>
         </div>
 
-        {/* RIGHT: SKILL RADAR (SPIDER-WEB) CHART (ANIMATED LIGHTNING HIGHLIGHT) */}
+        {/* RIGHT: 3D SPIDER-WEB SKILL & PATTERN MAP + SKILL CIRCLES */}
         <div className="lightning-border-emerald h-full">
           <div className="lightning-inner p-6 flex flex-col justify-between h-full space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <Target className="w-4 h-4 text-emerald-600" />
-                <h3 className="text-xs font-mono font-black uppercase tracking-wider text-slate-900">
-                  DSA Skill Radar Chart (Spider Web)
-                </h3>
+                <div>
+                  <h3 className="text-xs font-mono font-black uppercase tracking-wider text-slate-900">
+                    DSA Skill &amp; Pattern Map
+                  </h3>
+                  <p className="text-[10px] text-slate-500 font-semibold">
+                    Live proficiency across Structures, Patterns &amp; Coding Roles
+                  </p>
+                </div>
               </div>
               <button
                 onClick={() => onNavigateTab('concept-maps')}
-                className="text-xs font-mono font-bold text-emerald-700 hover:text-emerald-900 flex items-center gap-1 cursor-pointer"
+                className="text-xs font-mono font-bold text-emerald-700 hover:text-emerald-900 flex items-center gap-1 cursor-pointer flex-shrink-0"
               >
-                <span>View Graph</span>
+                <span>Concept Map</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <SkillRadarChart skills={safeData.radarSkills} />
+            <SkillPatternMapPanel snapshot={skillMapSnapshot} />
           </div>
         </div>
 
@@ -1571,24 +1666,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
              RIGHT: Code Quality & Asymptotic Big-O Performance Graph (Interactive SVG)
           ===================================================================== */}
       <div className="grid lg:grid-cols-2 gap-6 items-stretch">
-        <ActiveDaysBarGraph weeklyActivity={safeData.weeklyActivity} streak={safeData.streakDays} />
+        <ActiveDaysBarGraph
+          weeklyActivity={safeData.weeklyActivity}
+          streak={safeData.streakDays}
+          lastActiveDate={safeData.lastActiveDate}
+        />
         <CodeQualityComplexityGraph
           codingStats={codingStats}
+          submissions={dbSubmissions}
+          problemsCatalog={problemsCatalog}
           onOpenLab={() => onNavigateTab('coding-lab')}
         />
       </div>
 
       {/* =====================================================================
-          6. LEARNING PROGRESS SPLINE GROWTH CHART
-          ===================================================================== */}
-      <LearningProgressChart
-        totalHours={totalHours}
-        completedLessons={totalCompletedLessons}
-        masteredConcepts={codingStats.totalSolved}
-      />
-
-      {/* =====================================================================
-          7. EVIDENCE-BASED ADAPTIVE RECOMMENDATION (DOUBTTRACE AI ENGINE)
+          5. EVIDENCE-BASED ADAPTIVE RECOMMENDATION (LIVE ONBOARDING & GRAPH PATH)
           ===================================================================== */}
       <div className="lightning-border-rainbow">
         <div className="lightning-inner-lg p-7 sm:p-9 space-y-6 relative overflow-hidden bg-gradient-to-br from-emerald-50/60 via-teal-50/40 to-white">
@@ -1611,10 +1703,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             <button
-              onClick={() => onNavigateTab('evaluation')}
+              onClick={() => {
+                if (!safeData.onboardingProfile) {
+                  setShowChooseLevelModal(true);
+                } else {
+                  onNavigateTab('concept-maps');
+                }
+              }}
               className="neon-btn-primary px-7 py-3.5 rounded-2xl text-sm font-extrabold flex items-center gap-3 shadow-lg hover:scale-105 transition-all flex-shrink-0 self-start lg:self-auto cursor-pointer"
             >
-              <span>Take Diagnostic Evaluation</span>
+              <span>{safeData.onboardingProfile ? 'Open Concept Map Path' : 'Choose Starting Level'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -1623,7 +1721,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="bg-rose-50/70 p-5 rounded-2xl border-2 border-rose-400 shadow-sm space-y-2">
               <div className="flex items-center gap-2 text-xs font-black text-rose-900 uppercase font-mono">
                 <AlertTriangle className="w-4 h-4 text-rose-600" />
-                <span>Weakness Targeted</span>
+                <span>Focus &amp; Verification Target</span>
               </div>
               <p className="text-xs sm:text-sm text-slate-900 font-semibold leading-relaxed">
                 {recommendation.weaknessAddressed}
@@ -1633,7 +1731,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="bg-blue-50/70 p-5 rounded-2xl border-2 border-blue-400 shadow-sm space-y-2">
               <div className="flex items-center gap-2 text-xs font-black text-blue-900 uppercase font-mono">
                 <Code2 className="w-4 h-4 text-blue-600" />
-                <span>Diagnostic Evidence</span>
+                <span>Current Evidence &amp; Path Queue</span>
               </div>
               <p className="text-xs sm:text-sm text-slate-900 font-semibold leading-relaxed">
                 {recommendation.concreteEvidence}
@@ -1651,6 +1749,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         isOpen={showChooseLevelModal}
         existingProfile={safeData.onboardingProfile}
         hasExistingCalibration={Boolean(safeData.onboardingProfile || safeData.diagnosticCompleted)}
+        calibrationLockState={calibrationLockState}
         onClose={() => setShowChooseLevelModal(false)}
         onComplete={(input) => {
           if (onCompleteOnboarding) {
@@ -1659,6 +1758,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             onNavigateTab('concept-maps');
           }
         }}
+        onDowngradeTopics={onDowngradeTopics}
         onResetLevel={onResetLevel}
       />
 

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   CheckCircle2,
   Circle,
+  Clock,
   Search,
   ChevronRight,
   Shuffle,
@@ -15,11 +16,17 @@ import {
   PlacementProblem
 } from '../data/placementQuestionBank';
 import {
+  fetchPublishedProblems,
+  fetchStudentProblemProgress,
+  ProblemProgressEntry
+} from '../services/questionBankService';
+import {
   getProblemMapping,
   getConceptInfo
 } from '../data/problemConceptMapping';
 import { getNoteById } from '../data/learningNotes';
 import { NavigationTab } from '../types';
+import { loadSolvedProblemIds } from '../services/userStorage';
 
 interface ProblemCatalogViewProps {
   onSelectProblem: (problemId: string) => void;
@@ -39,42 +46,63 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
   const [selectedStatus, setSelectedStatus] = useState<'All' | 'Solved' | 'Todo'>('All');
   const [selectedCompany, setSelectedCompany] = useState<string>('All');
 
-  // Track solved problem IDs from localStorage
+  // Load DB-backed problem catalog + student progress (with instant metadata fallback)
+  const [problemsCatalog, setProblemsCatalog] = useState<PlacementProblem[]>(PLACEMENT_QUESTION_BANK);
+  const [dbProgressMap, setDbProgressMap] = useState<Record<string, ProblemProgressEntry>>({});
   const [solvedProblemIds, setSolvedProblemIds] = useState<string[]>([]);
   const [previewProblem, setPreviewProblem] = useState<PlacementProblem | null>(null);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('traceon_solved_problem_ids');
-      if (saved) {
-        setSolvedProblemIds(JSON.parse(saved));
-      }
-    } catch (_) {}
+    let cancelled = false;
+    const localSolved = loadSolvedProblemIds();
+    setSolvedProblemIds(localSolved);
+
+    Promise.all([fetchPublishedProblems(), fetchStudentProblemProgress()])
+      .then(([catalogRes, progressMap]) => {
+        if (cancelled) return;
+        if (catalogRes.problems.length > 0) {
+          setProblemsCatalog(catalogRes.problems);
+        }
+        setDbProgressMap(progressMap);
+        const dbSolved = Object.values(progressMap)
+          .filter((entry) => entry.status === 'solved')
+          .map((entry) => entry.problemId);
+        if (dbSolved.length > 0) {
+          setSolvedProblemIds(Array.from(new Set([...localSolved, ...dbSolved])));
+        }
+      })
+      .catch(() => {
+        // Keep fallback metadata
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Compute Unique List of Companies
   const allCompanies = useMemo(() => {
     const set = new Set<string>();
-    PLACEMENT_QUESTION_BANK.forEach((p) => {
+    problemsCatalog.forEach((p) => {
       p.companies.forEach((c) => set.add(c));
     });
     return Array.from(set).sort();
-  }, []);
+  }, [problemsCatalog]);
 
   // Compute Statistics
   const stats = useMemo(() => {
-    const total = PLACEMENT_QUESTION_BANK.length;
+    const total = problemsCatalog.length;
     const solvedCount = solvedProblemIds.length;
-    const easyTotal = PLACEMENT_QUESTION_BANK.filter((p) => p.difficulty === 'Beginner').length;
-    const easySolved = PLACEMENT_QUESTION_BANK.filter(
+    const easyTotal = problemsCatalog.filter((p) => p.difficulty === 'Beginner').length;
+    const easySolved = problemsCatalog.filter(
       (p) => p.difficulty === 'Beginner' && solvedProblemIds.includes(p.id)
     ).length;
-    const medTotal = PLACEMENT_QUESTION_BANK.filter((p) => p.difficulty === 'Intermediate').length;
-    const medSolved = PLACEMENT_QUESTION_BANK.filter(
+    const medTotal = problemsCatalog.filter((p) => p.difficulty === 'Intermediate').length;
+    const medSolved = problemsCatalog.filter(
       (p) => p.difficulty === 'Intermediate' && solvedProblemIds.includes(p.id)
     ).length;
-    const hardTotal = PLACEMENT_QUESTION_BANK.filter((p) => p.difficulty === 'Advanced').length;
-    const hardSolved = PLACEMENT_QUESTION_BANK.filter(
+    const hardTotal = problemsCatalog.filter((p) => p.difficulty === 'Advanced').length;
+    const hardSolved = problemsCatalog.filter(
       (p) => p.difficulty === 'Advanced' && solvedProblemIds.includes(p.id)
     ).length;
 
@@ -89,11 +117,11 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
       hardTotal,
       hardSolved
     };
-  }, [solvedProblemIds]);
+  }, [solvedProblemIds, problemsCatalog]);
 
   // Filter Problems
   const filteredProblems = useMemo(() => {
-    return PLACEMENT_QUESTION_BANK.filter((p) => {
+    return problemsCatalog.filter((p) => {
       const mapping = getProblemMapping(p.id);
 
       // Search matching (Title, ID, Scenario, Companies, Pattern, Concept IDs, Concept Names, Note IDs)
@@ -165,13 +193,14 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
     selectedDifficulty,
     selectedStatus,
     selectedCompany,
-    solvedProblemIds
+    solvedProblemIds,
+    problemsCatalog
   ]);
 
   // Pick Random Unsolved Problem
   const handlePickRandom = () => {
-    const unsolved = PLACEMENT_QUESTION_BANK.filter((p) => !solvedProblemIds.includes(p.id));
-    const pool = unsolved.length > 0 ? unsolved : PLACEMENT_QUESTION_BANK;
+    const unsolved = problemsCatalog.filter((p) => !solvedProblemIds.includes(p.id));
+    const pool = unsolved.length > 0 ? unsolved : problemsCatalog;
     const random = pool[Math.floor(Math.random() * pool.length)];
     if (random) {
       onSelectProblem(random.id);
@@ -196,7 +225,7 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
                 <span>60 Curated Master Placement Bank</span>
               </span>
               <span className="px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-mono text-xs font-bold">
-                Host GCC 16.1.0 Online Judge
+                GCC C++17 Online Judge
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white tracking-tight">
@@ -472,6 +501,10 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
                       <td className="py-3.5 px-4 text-center align-middle">
                         {isSolved ? (
                           <CheckCircle2 className="w-4 h-4 text-emerald-400 mx-auto" />
+                        ) : dbProgressMap[prob.id]?.status === 'attempted' ? (
+                          <span title={`${dbProgressMap[prob.id]?.attemptsCount || 1} attempt(s)`}>
+                            <Clock className="w-4 h-4 text-amber-400 mx-auto" />
+                          </span>
                         ) : (
                           <Circle className="w-3.5 h-3.5 text-slate-600 mx-auto group-hover:text-slate-400" />
                         )}
@@ -637,8 +670,8 @@ export const ProblemCatalogView: React.FC<ProblemCatalogViewProps> = ({
 
         {/* Table Footer */}
         <div className="p-4 bg-slate-950 border-t border-slate-800 flex items-center justify-between text-xs text-slate-500 font-mono">
-          <span>Showing {filteredProblems.length} of {PLACEMENT_QUESTION_BANK.length} problems</span>
-          <span className="text-[11px]">Powered by MSYS2 g++ 16.1.0 • GCC C++17</span>
+          <span>Showing {filteredProblems.length} of {problemsCatalog.length} problems</span>
+          <span className="text-[11px]">C++17 Standard Evaluation</span>
         </div>
       </div>
 

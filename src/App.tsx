@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Navbar } from './components/Navbar';
 import { AppHeader } from './components/AppHeader';
 import { LandingHero } from './components/LandingHero';
@@ -27,6 +27,7 @@ import {
   OnboardingLevel
 } from './types';
 import {
+  authService,
   getSavedProfile,
   saveProfile,
   clearSavedProfile,
@@ -35,14 +36,30 @@ import {
 import {
   fetchStudentDashboardData,
   createInitialStudentData,
-  recordNoteCompletion,
+  recordNoteToggle,
   recordPracticeAttempt,
+  recordPracticeFinish,
   recordCompletedAssessment,
   recordCodingLabExecution,
   applyOnboardingAssessment,
+  downgradeOnboardingTopics,
   clearOnboardingLevelData,
-  saveStudentDashboardData
+  getCalibrationLockState,
+  saveStudentDashboardData,
+  saveMySpaceToDashboard,
+  toggleBookmarkedNoteInDashboard,
+  toggleSavedQuestionInDashboard,
+  subscribeToProfileRealtime,
+  recordActiveSessionMinute
 } from './services/learnerEngine';
+import { computeAllNodeProgress } from './data/conceptMapGraph';
+import {
+  setActiveUserScope,
+  loadCompletedNotes,
+  loadSolvedProblemIds,
+  loadTopicPracticeScoped,
+  ScopedPracticeEntry
+} from './services/userStorage';
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -75,8 +92,6 @@ class ErrorBoundary extends React.Component<
             </p>
             <button
               onClick={() => {
-                localStorage.removeItem('traceon_learner_dashboard_data');
-                localStorage.removeItem('algopath_learner_dashboard_data');
                 window.location.reload();
               }}
               className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-xl shadow-md transition-all cursor-pointer"
@@ -108,6 +123,8 @@ const AppContent: React.FC = () => {
   const [dashboardData, setDashboardData] = useState<StudentDashboardData | null>(null);
   const [evaluationTopic, setEvaluationTopic] = useState<string>('F01');
   const [evaluationEntryMode, setEvaluationEntryMode] = useState<'overview' | 'practice' | 'evaluation'>('overview');
+  const [isFormalExamActive, setIsFormalExamActive] = useState<boolean>(false);
+  const [examLockNotice, setExamLockNotice] = useState<boolean>(false);
   const [activeNoteId, setActiveNoteId] = useState<string>('F01');
   const [activeConceptId, setActiveConceptId] = useState<string | null>(null);
   const [noteNavNonce, setNoteNavNonce] = useState<number>(0);
@@ -126,12 +143,30 @@ const AppContent: React.FC = () => {
     setCurrentTab('visualizer');
   };
 
-  // Load saved profile on initial render
+  // Restore active Supabase session (in-memory only, no localStorage)
   useEffect(() => {
-    const saved = getSavedProfile();
-    if (saved) {
-      setUser(saved);
-    }
+    let cancelled = false;
+    authService
+      .restoreSession()
+      .then((restored) => {
+        if (cancelled) return;
+        const active = restored || getSavedProfile();
+        if (active) {
+          setActiveUserScope(active.email || active.id);
+          setUser(active);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        const saved = getSavedProfile();
+        if (saved) {
+          setActiveUserScope(saved.email || saved.id);
+          setUser(saved);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Fetch dashboard data only when the signed-in user identity changes (not on badge/profile metadata edits)
@@ -141,22 +176,79 @@ const AppContent: React.FC = () => {
 
   useEffect(() => {
     if (!userIdentityId) return;
+    setActiveUserScope(userIdentityEmail || userIdentityId);
     let cancelled = false;
-    fetchStudentDashboardData(userIdentityEmail, userIdentityName)
-      .then((loaded) => {
-        if (!cancelled) setDashboardData(loaded);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setDashboardData(
-            createInitialStudentData(userIdentityId, userIdentityEmail, userIdentityName)
-          );
-        }
-      });
+
+    const loadLatest = () => {
+      fetchStudentDashboardData(userIdentityEmail, userIdentityName, userIdentityId)
+        .then((loaded) => {
+          if (!cancelled) setDashboardData(loaded);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setDashboardData((prev) =>
+              prev || createInitialStudentData(userIdentityId, userIdentityEmail, userIdentityName)
+            );
+          }
+        });
+    };
+
+    loadLatest();
+
+    const unsubscribeRealtime = subscribeToProfileRealtime(
+      userIdentityId,
+      userIdentityEmail,
+      userIdentityName,
+      (nextData) => {
+        if (!cancelled) setDashboardData(nextData);
+      }
+    );
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        loadLatest();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
       cancelled = true;
+      unsubscribeRealtime();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [userIdentityId, userIdentityEmail]);
+
+  // Track active foreground time on the site (e.g. scrolling/reading/coding for 30m -> shows 30m active today)
+  const lastActivityPingRef = useRef<number>(Date.now());
+  useEffect(() => {
+    if (!userIdentityId) return;
+    lastActivityPingRef.current = Date.now();
+
+    const markActive = () => {
+      lastActivityPingRef.current = Date.now();
+    };
+    const events: (keyof WindowEventMap)[] = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'scroll',
+      'touchstart'
+    ];
+    events.forEach((ev) => window.addEventListener(ev, markActive, { passive: true }));
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      // Count 1 active minute only if user interacted within the last 2 minutes
+      if (Date.now() - lastActivityPingRef.current <= 120_000) {
+        setDashboardData((prev) => (prev ? recordActiveSessionMinute(prev, 1) : prev));
+      }
+    }, 60_000);
+
+    return () => {
+      window.clearInterval(timer);
+      events.forEach((ev) => window.removeEventListener(ev, markActive));
+    };
+  }, [userIdentityId]);
 
   const handleOpenAuth = (mode: AuthMode) => {
     setAuthMode(mode);
@@ -166,22 +258,30 @@ const AppContent: React.FC = () => {
     setAuthMode(null);
   };
 
-  const handleAuthSuccess = (userData: { email: string; name: string }) => {
-    const newProfile = createDefaultProfile(userData.email, userData.name);
-    setUser(newProfile);
-    saveProfile(newProfile);
-    setDashboardData(createInitialStudentData(newProfile.id, newProfile.email, newProfile.name));
+  const handleAuthSuccess = (userData: { id?: string; email: string; name: string; profile?: StudentProfile }) => {
+    const nextProfile =
+      userData.profile || createDefaultProfile(userData.email, userData.name, userData.id);
+    setActiveUserScope(nextProfile.email || nextProfile.id);
+    setUser(nextProfile);
+    saveProfile(nextProfile);
     setAuthMode(null);
   };
 
   const handleSignOut = () => {
     clearSavedProfile();
+    setActiveUserScope('guest');
     setUser(null);
     setDashboardData(null);
     setCurrentTab('dashboard');
   };
 
   const handleSelectTab = (tab: NavigationTab) => {
+    if (isFormalExamActive && currentTab === 'evaluation' && tab !== 'evaluation') {
+      setIsSidebarOpen(false);
+      setExamLockNotice(true);
+      window.setTimeout(() => setExamLockNotice(false), 4000);
+      return;
+    }
     if (tab === 'evaluation') {
       setEvaluationEntryMode('overview');
     }
@@ -194,6 +294,11 @@ const AppContent: React.FC = () => {
   };
 
   const handleStartEvaluation = (topicId: string, mode: 'practice' | 'evaluation' = 'evaluation') => {
+    if (isFormalExamActive && currentTab === 'evaluation') {
+      setExamLockNotice(true);
+      window.setTimeout(() => setExamLockNotice(false), 4000);
+      return;
+    }
     setEvaluationTopic(topicId);
     setEvaluationEntryMode(mode);
     setCurrentTab('evaluation');
@@ -226,8 +331,16 @@ const AppContent: React.FC = () => {
     setCurrentTab('concept-maps');
   };
 
+  const handleDowngradeTopics = (revisionTopicIds: string[]) => {
+    if (!dashboardData) return;
+    const updated = downgradeOnboardingTopics(dashboardData, revisionTopicIds);
+    setDashboardData(updated);
+    setCurrentTab('concept-maps');
+  };
+
   const handleResetOnboarding = () => {
     if (!dashboardData) return;
+    if (getCalibrationLockState(dashboardData).isLocked) return;
     const cleared = clearOnboardingLevelData(dashboardData);
     setDashboardData(cleared);
 
@@ -245,16 +358,21 @@ const AppContent: React.FC = () => {
   };
 
   const handleNavigateToNote = (noteId: string, conceptId?: string) => {
+    if (isFormalExamActive && currentTab === 'evaluation') {
+      setExamLockNotice(true);
+      window.setTimeout(() => setExamLockNotice(false), 4000);
+      return;
+    }
     setActiveNoteId(noteId);
     setActiveConceptId(conceptId || null);
     setNoteNavNonce((n) => n + 1);
     setCurrentTab('learning-path');
   };
 
-  const handleRecordNoteCompletion = (noteId: string) => {
+  const handleRecordNoteCompletion = (noteId: string, isCompleted = true) => {
     setDashboardData((prev) => {
       if (!prev) return prev;
-      return recordNoteCompletion(prev, noteId);
+      return recordNoteToggle(prev, noteId, isCompleted);
     });
   };
 
@@ -266,6 +384,13 @@ const AppContent: React.FC = () => {
     setDashboardData((prev) => {
       if (!prev) return prev;
       return recordPracticeAttempt(prev, topicId, questionId, isCorrect);
+    });
+  };
+
+  const handleRecordPracticeFinish = (topicId: string, entry: ScopedPracticeEntry) => {
+    setDashboardData((prev) => {
+      if (!prev) return prev;
+      return recordPracticeFinish(prev, topicId, entry);
     });
   };
 
@@ -294,6 +419,16 @@ const AppContent: React.FC = () => {
   // If user is authenticated, render the Student Learning Environment
   if (user) {
     const data = dashboardData || createInitialStudentData(user.id, user.email, user.name);
+    const activeScope = data.email || data.studentId;
+    const scopedNotes = loadCompletedNotes(activeScope);
+    const scopedSolved = loadSolvedProblemIds(activeScope);
+    const scopedPractice = loadTopicPracticeScoped(activeScope);
+    const currentProgressSnapshot = computeAllNodeProgress({
+      dashboardData: data,
+      completedNotes: scopedNotes,
+      practiceStore: scopedPractice,
+      solvedProblemIds: scopedSolved
+    });
 
     return (
       <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900 selection:bg-emerald-500 selection:text-white relative overflow-hidden">
@@ -310,12 +445,23 @@ const AppContent: React.FC = () => {
           levelBadge={data.levelBadge}
           diagnosticCompleted={data.diagnosticCompleted}
           onOpenLevelModal={() => {
+            if (isFormalExamActive && currentTab === 'evaluation') {
+              setExamLockNotice(true);
+              window.setTimeout(() => setExamLockNotice(false), 4000);
+              return;
+            }
             if (currentTab !== 'dashboard') {
               setCurrentTab('dashboard');
             }
             setIsLevelModalOpen(true);
           }}
         />
+
+        {examLockNotice && (
+          <div className="fixed top-20 right-6 z-50 px-4 py-3 rounded-2xl bg-slate-950 text-amber-200 border border-amber-400/50 shadow-xl text-xs font-mono font-bold">
+            Formal Graded Exam in progress — click End Test or Submit Evaluation to navigate away.
+          </div>
+        )}
 
         {/* 2. SLIDE-OUT NAVIGATION DRAWER (ACCESSIBLE VIA 3 BARS ON EVERY PAGE) */}
         {isSidebarOpen && (
@@ -349,6 +495,7 @@ const AppContent: React.FC = () => {
               data={data}
               onNavigateTab={handleSelectTab}
               onCompleteOnboarding={handleCompleteOnboarding}
+              onDowngradeTopics={handleDowngradeTopics}
               onResetLevel={handleResetOnboarding}
               isOpenChooseLevel={isLevelModalOpen}
               onCloseChooseLevel={() => setIsLevelModalOpen(false)}
@@ -360,6 +507,11 @@ const AppContent: React.FC = () => {
               initialNoteId={activeNoteId}
               initialConceptId={activeConceptId}
               noteNavNonce={noteNavNonce}
+              nodeProgress={currentProgressSnapshot.nodeProgress}
+              bookmarkedNoteIds={Array.isArray(data.preferences?.bookmarkedNoteIds) ? data.preferences!.bookmarkedNoteIds : []}
+              onToggleBookmarkNote={(noteId) =>
+                setDashboardData((prev) => (prev ? toggleBookmarkedNoteInDashboard(prev, noteId) : prev))
+              }
               onStartEvaluation={handleStartEvaluation}
               onNavigateTab={handleSelectTab}
               onNoteCompleted={handleRecordNoteCompletion}
@@ -370,10 +522,22 @@ const AppContent: React.FC = () => {
             <EvaluationView
               initialTopicId={evaluationTopic}
               initialEntryMode={evaluationEntryMode}
+              dashboardData={data}
+              nodeProgress={currentProgressSnapshot.nodeProgress}
+              onboardingProfile={data.onboardingProfile}
+              completedNoteIds={Object.keys(scopedNotes).filter((k) => scopedNotes[k])}
+              solvedProblemIds={scopedSolved}
+              mistakeVault={data.mistakeVault || []}
+              savedQuestions={data.savedQuestions || []}
+              onToggleSaveQuestion={(qItem) =>
+                setDashboardData((prev) => (prev ? toggleSavedQuestionInDashboard(prev, qItem) : prev))
+              }
               onNavigateToNote={handleNavigateToNote}
               onNavigateTab={handleSelectTab}
               onRecordAssessment={handleRecordAssessment}
               onPracticeAttempt={handleRecordPracticeAttempt}
+              onPracticeFinish={handleRecordPracticeFinish}
+              onExamLockChange={setIsFormalExamActive}
             />
           )}
 
@@ -381,6 +545,17 @@ const AppContent: React.FC = () => {
             <MySpaceView
               onNavigateToNote={handleNavigateToNote}
               onStartEvaluation={handleStartEvaluation}
+              onNavigateTab={handleSelectTab}
+              initialNotes={data.personalNotes}
+              initialMistakes={data.mistakeVault}
+              initialSavedQuestions={data.savedQuestions}
+              bookmarkedNoteIds={Array.isArray(data.preferences?.bookmarkedNoteIds) ? data.preferences!.bookmarkedNoteIds : []}
+              onToggleBookmarkNote={(noteId) =>
+                setDashboardData((prev) => (prev ? toggleBookmarkedNoteInDashboard(prev, noteId) : prev))
+              }
+              onSaveMySpace={(patch) =>
+                setDashboardData((prev) => (prev ? saveMySpaceToDashboard(prev, patch) : prev))
+              }
             />
           )}
 
@@ -392,8 +567,8 @@ const AppContent: React.FC = () => {
               onNavigateTab={handleSelectTab}
               onOpenProblem={handleOpenProblem}
               onOpenLevelModal={() => {
-                setCurrentTab('dashboard');
                 setIsLevelModalOpen(true);
+                setCurrentTab('dashboard');
               }}
             />
           )}

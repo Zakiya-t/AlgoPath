@@ -635,6 +635,8 @@ export const buildConceptGraphData = () => {
   };
 };
 
+export const BRANCH_ENTRY_NODES = new Set(['A01', 'LL01', 'ST01', 'Q01']);
+
 export type AccessState = 'locked' | 'open';
 export type LearningState =
   | 'not_started'
@@ -662,11 +664,13 @@ export interface NodeProgressSnapshot {
   missingPrereqsLabel?: string;
   selectedByOnboarding: boolean;
   onboardingConfidence: OnboardingConfidence | 'unverified' | null;
+  canChallengeUnlock: boolean;
   // Detailed evidence counters
   noteCompleted: boolean;
   practiceGotIt: number;
   practiceNeedsReview: number;
   practiceTotal: number;
+  practiceAttempts: number;
   evalScore: number | null;
   codingSolved: number;
   codingTotal: number;
@@ -923,19 +927,36 @@ export const computeAllNodeProgress = (params: {
       isStr && isOnboardingOpen && onboarding?.confidenceByTopic?.strings === 'needs_revision';
 
     if (isStr) {
+      const matchingStrEvals = assessments.filter((a) => (a.topicId || '').toUpperCase() === 'STR');
+      const latestStrEval = matchingStrEvals.length > 0 ? matchingStrEvals[0] : null;
+      const latestStrScore =
+        latestStrEval && typeof latestStrEval.scorePercentage === 'number'
+          ? latestStrEval.scorePercentage
+          : null;
+      const bestStrEval =
+        matchingStrEvals.length > 0
+          ? Math.max(...matchingStrEvals.map((a) => Number(a.scorePercentage ?? 0)))
+          : null;
       const codingPct = codingTotal > 0 ? Math.round((codingSolved / codingTotal) * 100) : 0;
-      const isMastered = codingTotal > 0 && codingPct >= 80;
-      const learningState: LearningState = codingSolved > 0 ? 'coding' : 'not_started';
+      const evalStrPassed = bestStrEval !== null && bestStrEval >= 80;
+      const isMastered = evalStrPassed || (codingTotal > 0 && codingPct >= 80);
+      const effectivePct = evalStrPassed
+        ? Math.max(codingPct, bestStrEval!)
+        : latestStrScore !== null
+          ? Math.max(codingPct, latestStrScore)
+          : codingPct;
+      const learningState: LearningState =
+        latestStrScore !== null ? 'eval_attempted' : codingSolved > 0 ? 'coding' : 'not_started';
       const masteryState: MasteryState = isMastered
         ? 'mastered'
-        : hasStrWeak && codingSolved === 0
+        : (latestStrScore !== null && latestStrScore < 80) || (hasStrWeak && codingSolved === 0)
           ? 'needs_revision'
           : 'unverified';
       if (isMastered) masteredSet.add(nodeId);
 
       rawProgress[nodeId] = {
         nodeId,
-        mastery: codingPct, // Strictly real solved coding % (0% until solved)
+        mastery: effectivePct,
         status: 'lock',
         accessState: 'locked',
         learningState,
@@ -946,11 +967,13 @@ export const computeAllNodeProgress = (params: {
         weakConceptNames: hasStrWeak ? ['Strings Coding Practice'] : [],
         selectedByOnboarding: selectedTopicNodes.has(nodeId),
         onboardingConfidence: nodeConfidence[nodeId] || null,
+        canChallengeUnlock: false,
         noteCompleted: false,
         practiceGotIt: 0,
         practiceNeedsReview: 0,
         practiceTotal: 0,
-        evalScore: null,
+        practiceAttempts: 0,
+        evalScore: evalStrPassed ? bestStrEval : latestStrScore,
         codingSolved,
         codingTotal,
         codingProblemIds: mappedCodingIds,
@@ -964,27 +987,34 @@ export const computeAllNodeProgress = (params: {
     const questions = note?.practiceQuestions || [];
     const practiceTotal = questions.length;
     const topicPractice = practiceStore[nodeId];
+    const practiceAttempts = topicPractice?.attempts || 0;
+    const hasFinishedResult = practiceAttempts > 0 && Boolean(topicPractice?.publishedSubmitted);
+    const subMap = hasFinishedResult ? topicPractice!.publishedSubmitted! : {};
+    const rateMap = hasFinishedResult ? topicPractice!.publishedRatings || {} : {};
     let practiceGotIt = 0;
     let practiceNeedsReview = 0;
 
     questions.forEach((q) => {
-      if (topicPractice?.submitted?.[q.id]) {
-        if (topicPractice.ratings?.[q.id] === 'got_it') practiceGotIt += 1;
+      if (subMap[q.id]) {
+        if (rateMap[q.id] === 'got_it') practiceGotIt += 1;
         else practiceNeedsReview += 1;
       }
     });
 
-    // Latest Graded Evaluation chronologically (recentAssessments[0] is newest)
-    const matchingEvals = assessments.filter((a) => a.topicId === nodeId);
+    // Latest + Best Graded Evaluation (mastery once earned at >=80% stays unlocked on Complex retakes)
+    const matchingEvals = assessments.filter((a) => (a.topicId || '').toUpperCase() === nodeId);
     const latestEval = matchingEvals.length > 0 ? matchingEvals[0] : null;
-    const evalScore =
+    const latestEvalScore =
       latestEval && typeof latestEval.scorePercentage === 'number'
         ? latestEval.scorePercentage
         : null;
-
-    // Authoritative Mastery Rule: Passing Graded Evaluation >= 80%
-    const evalPassed = evalScore !== null && evalScore >= 80;
-    const evalFailed = evalScore !== null && evalScore < 80;
+    const bestEvalScore =
+      matchingEvals.length > 0
+        ? Math.max(...matchingEvals.map((a) => Number(a.scorePercentage ?? 0)))
+        : null;
+    const evalPassed = bestEvalScore !== null && bestEvalScore >= 80;
+    const evalScore = evalPassed ? bestEvalScore : latestEvalScore;
+    const evalFailed = !evalPassed && latestEvalScore !== null && latestEvalScore < 80;
     const practiceStruggling = practiceNeedsReview > practiceGotIt && practiceNeedsReview >= 2;
 
     const practiceAttempted = practiceGotIt + practiceNeedsReview;
@@ -1034,10 +1064,12 @@ export const computeAllNodeProgress = (params: {
       weakConceptNames: weakConcepts.map((c) => c.name),
       selectedByOnboarding: selectedTopicNodes.has(nodeId),
       onboardingConfidence: nodeConfidence[nodeId] || null,
+      canChallengeUnlock: false,
       noteCompleted,
       practiceGotIt,
       practiceNeedsReview,
       practiceTotal,
+      practiceAttempts,
       evalScore,
       codingSolved,
       codingTotal,
@@ -1050,15 +1082,18 @@ export const computeAllNodeProgress = (params: {
   const nodeProgress: Record<string, NodeProgressSnapshot> = {};
   Object.keys(NODE_TITLES).forEach((nodeId) => {
     const snap = { ...rawProgress[nodeId] };
-    const hasRealActivity = snap.learningState !== 'not_started';
+    // Failing a Test-Out evaluation (<80%) on a locked branch entry must NOT unlock it; only real learning progress or >=80% mastery opens it.
+    const hasUnlockingProgress =
+      snap.noteCompleted || snap.practiceGotIt > 0 || snap.codingSolved > 0;
     const prereqSatisfied = arePrereqsSatisfied(nodeId, masteredSet);
     const isOpen =
       onboardingOpenedNodes.has(nodeId) ||
       prereqSatisfied ||
-      hasRealActivity ||
+      hasUnlockingProgress ||
       snap.masteryState === 'mastered';
 
     snap.accessState = isOpen ? 'open' : 'locked';
+    snap.canChallengeUnlock = !isOpen && BRANCH_ENTRY_NODES.has(nodeId);
     if (!isOpen) {
       snap.missingPrereqsLabel = formatMissingPrereqs(nodeId, masteredSet);
       snap.status = 'lock';

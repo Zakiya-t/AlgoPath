@@ -1,0 +1,13 @@
+{
+  "name": "algopath-cpp-judge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone sandboxed C++17 online judge server for AlgoPath",
+  "scripts": {
+    "start": "node index.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

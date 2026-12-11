@@ -6,9 +6,10 @@ import {
   BookOpen,
   CheckCircle2,
   Code2,
-  
+
   FileText,
   HelpCircle,
+  Lock,
   RotateCcw,
   Send,
   Terminal,
@@ -16,15 +17,16 @@ import {
   XCircle
 } from 'lucide-react';
 import { LEARNING_NOTES, getNoteById } from '../data/learningNotes';
+import { NodeProgressSnapshot } from '../data/conceptMapGraph';
 import { LearningNote, ModuleId, PracticeQuestion } from '../types';
+import {
+  loadTopicPracticeScoped,
+  PracticeAttemptRecord,
+  saveTopicPracticeScoped,
+  ScopedPracticeEntry
+} from '../services/userStorage';
 
-export interface TopicPracticeProgress {
-  submitted: Record<string, boolean>;
-  answers: Record<string, string>;
-  ratings: Record<string, 'got_it' | 'review'>;
-}
-
-const STORAGE_KEY = 'algopath_topic_practice_v1';
+export type TopicPracticeProgress = ScopedPracticeEntry;
 
 const MODULE_GROUPS: { id: ModuleId; label: string }[] = [
   { id: 'foundations', label: 'Foundations (F01–F07)' },
@@ -168,40 +170,34 @@ const evaluatePracticeAnswer = (
 };
 
 export const loadTopicPracticeStore = (): Record<string, TopicPracticeProgress> => {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
+  return loadTopicPracticeScoped();
 };
 
 const saveTopicPracticeStore = (store: Record<string, TopicPracticeProgress>) => {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
-  } catch {
-    // Ignore storage quota errors
-  }
+  saveTopicPracticeScoped(store);
 };
 
 interface TopicPracticeTestProps {
   initialTopicId?: string;
   startInCatalog?: boolean;
+  nodeProgress?: Record<string, NodeProgressSnapshot>;
   onTopicChange?: (topicId: string) => void;
   onViewModeChange?: (mode: 'catalog' | 'test') => void;
   onNavigateToNote: (noteId: string) => void;
   onProceedToEvaluation: () => void;
   onPracticeAttempt?: (topicId: string, questionId: string, isCorrect: boolean) => void;
+  onPracticeFinish?: (topicId: string, entry: TopicPracticeProgress) => void;
 }
 
 export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
   initialTopicId = 'F01',
   startInCatalog = false,
+  nodeProgress,
   onTopicChange,
   onViewModeChange,
   onNavigateToNote,
   onProceedToEvaluation,
-  onPracticeAttempt
+  onPracticeFinish
 }) => {
   const initialNote = useMemo(
     () => getNoteById(initialTopicId) || LEARNING_NOTES[0],
@@ -250,21 +246,6 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
     [catalogModule]
   );
 
-  const totalPracticeQuestions = useMemo(
-    () => LEARNING_NOTES.reduce((acc, n) => acc + (n.practiceQuestions?.length || 0), 0),
-    []
-  );
-
-  const totalAttemptedQuestions = useMemo(
-    () =>
-      LEARNING_NOTES.reduce((acc, n) => {
-        const p = store[n.id];
-        if (!p) return acc;
-        return acc + (n.practiceQuestions || []).filter((q) => p.submitted?.[q.id]).length;
-      }, 0),
-    [store]
-  );
-
   const allQuestions = activeNote.practiceQuestions || [];
 
   const availableTypes = useMemo(() => {
@@ -311,6 +292,25 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
   };
 
   const handleSelectTopic = (note: LearningNote) => {
+    if (nodeProgress?.[note.id]?.accessState === 'locked') return;
+    if (store[note.id]?.needsFreshDraftOnReenter) {
+      setStore((prevStore) => {
+        const cur = prevStore[note.id];
+        if (!cur) return prevStore;
+        const next: Record<string, TopicPracticeProgress> = {
+          ...prevStore,
+          [note.id]: {
+            ...cur,
+            submitted: {},
+            answers: {},
+            ratings: {},
+            needsFreshDraftOnReenter: false
+          }
+        };
+        saveTopicPracticeStore(next);
+        return next;
+      });
+    }
     setSelectedTopicId(note.id);
     setCurrentIdx(0);
     setShowSummary(false);
@@ -340,9 +340,9 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
       ...prev,
       answers: { ...prev.answers, [q.id]: rawAnswer },
       submitted: { ...prev.submitted, [q.id]: true },
-      ratings: { ...prev.ratings, [q.id]: verdict }
+      ratings: { ...prev.ratings, [q.id]: verdict },
+      needsFreshDraftOnReenter: false
     }));
-    onPracticeAttempt?.(activeNote.id, q.id, verdict === 'got_it');
   };
 
   const handleSelectMcqOption = (q: PracticeQuestion, option: string) => {
@@ -354,9 +354,9 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
       ratings: {
         ...prev.ratings,
         [q.id]: isCorrect ? 'got_it' : 'review'
-      }
+      },
+      needsFreshDraftOnReenter: false
     }));
-    onPracticeAttempt?.(activeNote.id, q.id, isCorrect);
   };
 
   const handleRetryQuestion = (questionId: string) => {
@@ -368,15 +368,25 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
       return {
         ...prev,
         submitted: nextSubmitted,
-        ratings: nextRatings
+        ratings: nextRatings,
+        needsFreshDraftOnReenter: false
       };
     });
   };
 
   const handleResetTopic = () => {
     setStore((prevStore) => {
-      const next = { ...prevStore };
-      delete next[activeNote.id];
+      const cur = prevStore[activeNote.id];
+      const next: Record<string, TopicPracticeProgress> = {
+        ...prevStore,
+        [activeNote.id]: {
+          ...(cur || {}),
+          submitted: {},
+          answers: {},
+          ratings: {},
+          needsFreshDraftOnReenter: false
+        }
+      };
       saveTopicPracticeStore(next);
       return next;
     });
@@ -385,8 +395,66 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
     setTypeFilter('all');
   };
 
-  const submittedCount = allQuestions.filter((q) => progress.submitted[q.id]).length;
+  const handleFinishPracticeTest = () => {
+    const cur = store[activeNote.id] || {
+      submitted: {},
+      answers: {},
+      ratings: {}
+    };
+    const draftSubmitted = { ...(cur.submitted || {}) };
+    const draftRatings = { ...(cur.ratings || {}) };
+    const totalQs = allQuestions.length;
+    const finishedAttempted = allQuestions.filter((q) => draftSubmitted[q.id]).length;
+    const finishedCorrect = allQuestions.filter((q) => draftRatings[q.id] === 'got_it').length;
+    const finishedWrong = allQuestions.filter((q) => draftRatings[q.id] === 'review').length;
+    const scorePct = totalQs > 0 ? Math.round((finishedCorrect / totalQs) * 100) : 0;
+    const nextAttempts = (cur.attempts || 0) + 1;
+    const finishedAt = new Date().toISOString();
+
+    const attemptRecord: PracticeAttemptRecord = {
+      attemptNumber: nextAttempts,
+      attemptedCount: finishedAttempted,
+      correctCount: finishedCorrect,
+      wrongCount: finishedWrong,
+      totalQuestions: totalQs,
+      scorePct,
+      finishedAt
+    };
+
+    const finishedEntry: TopicPracticeProgress = {
+      ...cur,
+      attempts: nextAttempts,
+      publishedSubmitted: draftSubmitted,
+      publishedRatings: draftRatings,
+      lastAttemptedCount: finishedAttempted,
+      lastCorrectCount: finishedCorrect,
+      lastWrongCount: finishedWrong,
+      lastScorePct: scorePct,
+      lastFinishedAt: finishedAt,
+      attemptHistory: [attemptRecord, ...(cur.attemptHistory || [])],
+      needsFreshDraftOnReenter: true
+    };
+
+    const nextStore = { ...store, [activeNote.id]: finishedEntry };
+    setStore(nextStore);
+    saveTopicPracticeStore(nextStore);
+    onPracticeFinish?.(activeNote.id, finishedEntry);
+    setShowSummary(true);
+  };
+
+  const handleStartNewAttempt = () => {
+    handleResetTopic();
+  };
+
   const gotItCount = allQuestions.filter((q) => progress.ratings[q.id] === 'got_it').length;
+  const topicAttempts = progress.attempts || 0;
+  const publishedSubmitted = progress.publishedSubmitted || {};
+  const publishedRatings = progress.publishedRatings || {};
+  const publishedAttemptedCount = allQuestions.filter((q) => publishedSubmitted[q.id]).length;
+  const publishedCorrectCount = allQuestions.filter((q) => publishedRatings[q.id] === 'got_it').length;
+  const publishedWrongCount = allQuestions.filter((q) => publishedRatings[q.id] === 'review').length;
+  const publishedPct =
+    allQuestions.length > 0 ? Math.round((publishedCorrectCount / allQuestions.length) * 100) : 0;
 
   const renderTypeIcon = (type: PracticeQuestion['type']) => {
     if (type === 'predict_output') return <Terminal className="w-3.5 h-3.5" />;
@@ -399,7 +467,7 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
     return (
       <div className="space-y-6">
         {/* Catalog Header */}
-        <div className="p-6 rounded-3xl bg-gradient-to-r from-blue-50 via-white to-emerald-50 border-2 border-blue-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="p-6 rounded-3xl bg-gradient-to-r from-blue-50 via-white to-emerald-50 border-2 border-blue-200/80">
           <div className="space-y-1">
             <span className="text-[11px] font-mono font-black uppercase px-2.5 py-0.5 rounded-md bg-blue-600 text-white">
               Topic Practice Drills &bull; {LEARNING_NOTES.length} Topics
@@ -411,29 +479,16 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
               Select any topic row below to start focused, distraction-free practice for that topic.
             </p>
           </div>
-
-          <div className="px-4 py-3 rounded-2xl bg-white border border-blue-200 shadow-xs text-right self-start sm:self-auto flex-shrink-0">
-            <span className="text-[10px] font-mono font-bold uppercase text-slate-500 block">
-              Overall Drill Progress
-            </span>
-            <span className="text-base font-mono font-black text-blue-700">
-              {totalAttemptedQuestions} / {totalPracticeQuestions}
-            </span>
-            <span className="text-[11px] font-mono font-bold text-slate-500 ml-1.5">
-              Questions
-            </span>
-          </div>
         </div>
 
         {/* Module Filter Bar */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setCatalogModule('all')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer ${
-              catalogModule === 'all'
+            className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer ${catalogModule === 'all'
                 ? 'bg-emerald-600 text-white shadow-xs'
                 : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
+              }`}
           >
             All Modules ({LEARNING_NOTES.length})
           </button>
@@ -441,11 +496,10 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
             <button
               key={mod.id}
               onClick={() => setCatalogModule(mod.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer ${
-                catalogModule === mod.id
+              className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer ${catalogModule === mod.id
                   ? 'bg-emerald-600 text-white shadow-xs'
                   : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
+                }`}
             >
               {mod.label}
             </button>
@@ -462,8 +516,8 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
             );
             const modAttempted = notesInModule.reduce((sum, n) => {
               const p = store[n.id];
-              if (!p) return sum;
-              return sum + (n.practiceQuestions || []).filter((q) => p.submitted?.[q.id]).length;
+              if (!p || !(p.attempts && p.attempts > 0) || !p.publishedSubmitted) return sum;
+              return sum + (n.practiceQuestions || []).filter((q) => p.publishedSubmitted![q.id]).length;
             }, 0);
             const modPct = modTotalQs > 0 ? Math.round((modAttempted / modTotalQs) * 100) : 0;
 
@@ -504,98 +558,119 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                   {notesInModule.map((note) => {
                     const qs = note.practiceQuestions || [];
                     const noteProgress = store[note.id];
-                    const attempted = noteProgress
-                      ? qs.filter((q) => noteProgress.submitted?.[q.id]).length
+                    const topicAttemptsCount = noteProgress?.attempts || 0;
+                    const hasFinishedResult = topicAttemptsCount > 0 && Boolean(noteProgress?.publishedSubmitted);
+                    const pubSub = hasFinishedResult ? noteProgress!.publishedSubmitted! : {};
+                    const pubRate = hasFinishedResult ? noteProgress!.publishedRatings || {} : {};
+                    const attempted = hasFinishedResult
+                      ? qs.filter((q) => pubSub[q.id]).length
                       : 0;
-                    const correct = noteProgress
-                      ? qs.filter((q) => noteProgress.ratings?.[q.id] === 'got_it').length
+                    const correct = hasFinishedResult
+                      ? qs.filter((q) => pubRate[q.id] === 'got_it').length
                       : 0;
                     const pct = qs.length > 0 ? Math.round((attempted / qs.length) * 100) : 0;
-                    const isStarted = attempted > 0;
-                    const isCompleted = qs.length > 0 && attempted === qs.length;
+                    const isStarted = hasFinishedResult && attempted > 0;
+                    const isCompleted = hasFinishedResult && qs.length > 0 && attempted === qs.length;
 
-                    const typeParts: string[] = [];
-                    const cCount = qs.filter((q) => q.type === 'conceptual').length;
-                    const pCount = qs.filter((q) => q.type === 'predict_output').length;
-                    const eCount = qs.filter((q) => q.type === 'find_error').length;
-                    const dCount = qs.filter((q) => q.type === 'coding').length;
-                    if (cCount) typeParts.push(`${cCount} Conceptual`);
-                    if (pCount) typeParts.push(`${pCount} Output`);
-                    if (eCount) typeParts.push(`${eCount} Debug`);
-                    if (dCount) typeParts.push(`${dCount} Coding`);
+                    const isLocked = nodeProgress?.[note.id]?.accessState === 'locked';
+                    const missingPrereqs = nodeProgress?.[note.id]?.missingPrereqsLabel;
 
                     return (
                       <div
                         key={note.id}
-                        onClick={() => handleSelectTopic(note)}
-                        className="px-5 py-4 hover:bg-blue-50/40 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-4 cursor-pointer group"
+                        onClick={() => !isLocked && handleSelectTopic(note)}
+                        className={`px-5 py-4 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-4 ${isLocked
+                            ? 'bg-slate-50/70 opacity-75 cursor-not-allowed'
+                            : 'hover:bg-blue-50/40 cursor-pointer group'
+                          }`}
                       >
                         {/* Left: ID + Title + Breakdown */}
                         <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
                           <span
-                            className={`px-2.5 py-1 rounded-xl text-xs font-mono font-black flex-shrink-0 border ${
-                              isCompleted
-                                ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                                : isStarted
-                                ? 'bg-blue-100 text-blue-900 border-blue-300'
-                                : 'bg-slate-100 text-slate-800 border-slate-200'
-                            }`}
+                            className={`px-2.5 py-1 rounded-xl text-xs font-mono font-black flex-shrink-0 border ${isLocked
+                                ? 'bg-slate-200 text-slate-500 border-slate-300'
+                                : isCompleted
+                                  ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                  : isStarted
+                                    ? 'bg-blue-100 text-blue-900 border-blue-300'
+                                    : 'bg-slate-100 text-slate-800 border-slate-200'
+                              }`}
                           >
                             {note.id}
                           </span>
 
                           <div className="min-w-0 space-y-0.5">
                             <div className="flex flex-wrap items-center gap-2">
-                              <h4 className="text-sm font-black text-slate-900 group-hover:text-blue-700 transition-colors truncate">
+                              <h4 className={`text-sm font-black truncate transition-colors ${isLocked ? 'text-slate-500' : 'text-slate-900 group-hover:text-blue-700'}`}>
                                 {note.title.replace(`${note.id} — `, '')}
                               </h4>
                               <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
                                 {note.level}
                               </span>
                             </div>
-                            <p className="text-[11px] font-mono text-slate-500 font-semibold">
-                              {qs.length} Qs{typeParts.length > 0 ? ` • ${typeParts.join(' · ')}` : ''}
+                            <p
+                              className={`text-[11px] font-mono font-semibold ${
+                                isLocked
+                                  ? 'text-slate-500'
+                                  : topicAttemptsCount > 0
+                                    ? 'text-indigo-700'
+                                    : 'text-slate-500'
+                              }`}
+                            >
+                              {isLocked
+                                ? `Locked — Pass ≥80% eval on: ${missingPrereqs || 'Prerequisites'}`
+                                : `${topicAttemptsCount} ${topicAttemptsCount === 1 ? 'Attempt' : 'Attempts'}`}
                             </p>
                           </div>
                         </div>
 
-                        {/* Right: Progress + Row Action */}
+                        {/* Right: Published Result + Row Action */}
                         <div className="flex items-center justify-between md:justify-end gap-4 flex-shrink-0">
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-20 h-1.5 rounded-full bg-slate-200 overflow-hidden hidden sm:block">
-                              <div
-                                className={`h-full rounded-full transition-all ${
-                                  isCompleted ? 'bg-emerald-500' : 'bg-blue-500'
-                                }`}
-                                style={{ width: `${pct}%` }}
-                              />
+                          {!isLocked && (
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-20 h-1.5 rounded-full bg-slate-200 overflow-hidden hidden sm:block">
+                                <div
+                                  className={`h-full rounded-full transition-all ${isCompleted ? 'bg-emerald-500' : 'bg-blue-500'
+                                    }`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                              <span
+                                className={`text-xs font-mono font-bold px-2.5 py-1 rounded-lg border ${isCompleted
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : isStarted
+                                      ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                      : 'bg-slate-50 text-slate-500 border-slate-200'
+                                  }`}
+                              >
+                                {isStarted ? `${attempted}/${qs.length} • ${correct} ✓` : `0/${qs.length}`}
+                              </span>
                             </div>
-                            <span
-                              className={`text-xs font-mono font-bold px-2.5 py-1 rounded-lg border ${
-                                isCompleted
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : isStarted
-                                  ? 'bg-blue-50 text-blue-800 border-blue-200'
-                                  : 'bg-slate-50 text-slate-500 border-slate-200'
-                              }`}
-                            >
-                              {isStarted ? `${attempted}/${qs.length} • ${correct} ✓` : `0/${qs.length}`}
-                            </span>
-                          </div>
+                          )}
 
                           <span
-                            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all ${
-                              isCompleted
-                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-300 group-hover:bg-emerald-600 group-hover:text-white'
-                                : isStarted
-                                ? 'bg-blue-600 text-white shadow-xs group-hover:bg-blue-500'
-                                : 'bg-slate-900 text-white group-hover:bg-blue-600'
-                            }`}
+                            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all ${isLocked
+                                ? 'bg-slate-200 text-slate-600 border border-slate-300'
+                                : isCompleted
+                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-300 group-hover:bg-emerald-600 group-hover:text-white'
+                                  : isStarted
+                                    ? 'bg-blue-600 text-white shadow-xs group-hover:bg-blue-500'
+                                    : 'bg-slate-900 text-white group-hover:bg-blue-600'
+                              }`}
                           >
-                            <span>
-                              {isCompleted ? 'Review' : isStarted ? 'Continue' : 'Start'}
-                            </span>
-                            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                            {isLocked ? (
+                              <>
+                                <Lock className="w-3.5 h-3.5" />
+                                <span>Locked</span>
+                              </>
+                            ) : (
+                              <>
+                                <span>
+                                  {topicAttemptsCount > 0 ? 'Retake' : 'Start'}
+                                </span>
+                                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                              </>
+                            )}
                           </span>
                         </div>
                       </div>
@@ -605,6 +680,44 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
               </div>
             );
           })}
+        </div>
+      </div>
+    );
+  }
+
+  if (nodeProgress?.[activeNote.id]?.accessState === 'locked') {
+    const missing = nodeProgress[activeNote.id]?.missingPrereqsLabel;
+    return (
+      <div className="p-8 rounded-3xl bg-white border-2 border-slate-200 shadow-sm text-center space-y-4 max-w-xl mx-auto my-6">
+        <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
+          <Lock className="w-6 h-6" />
+        </div>
+        <h3 className="text-lg font-black text-slate-900">
+          Practice Locked: {activeNote.id} &bull; {activeNote.title.replace(`${activeNote.id} — `, '')}
+        </h3>
+        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+          Pass &ge;80% Graded Evaluation on <strong>{missing || 'required prerequisites'}</strong> first
+          {nodeProgress[activeNote.id]?.canChallengeUnlock
+            ? ', or pass the ≥80% Test-Out Challenge for this branch.'
+            : '.'}
+        </p>
+        <div className="flex items-center justify-center gap-3 pt-2">
+          <button
+            type="button"
+            onClick={handleOpenCatalog}
+            className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+          >
+            Back to Practice Topics
+          </button>
+          {nodeProgress[activeNote.id]?.canChallengeUnlock && (
+            <button
+              type="button"
+              onClick={onProceedToEvaluation}
+              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+            >
+              Take Test-Out Challenge (&ge;80%)
+            </button>
+          )}
         </div>
       </div>
     );
@@ -653,9 +766,11 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
           </h2>
 
           <div className="flex flex-wrap items-center gap-3">
+            <div className="px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-mono font-bold text-indigo-800">
+              Attempts: <strong>{topicAttempts}</strong>
+            </div>
+
             <div className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-mono font-bold text-slate-700">
-              Attempted: <strong className="text-blue-700">{submittedCount}/{allQuestions.length}</strong>
-              <span className="mx-2 text-slate-300">|</span>
               Correct: <strong className="text-emerald-700">{gotItCount}</strong>
               <span className="mx-2 text-slate-300">|</span>
               Wrong: <strong className="text-rose-600">{weakCount}</strong>
@@ -664,10 +779,22 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
             <button
               onClick={handleResetTopic}
               className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700 flex items-center gap-1.5 cursor-pointer"
+              title="Clear current draft answers (preserves finished attempts)"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset</span>
             </button>
+
+            {!showSummary && (
+              <button
+                type="button"
+                onClick={handleFinishPracticeTest}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm cursor-pointer transition-colors"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Finish Practice Test</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -680,11 +807,10 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
             setCurrentIdx(0);
             setShowSummary(false);
           }}
-          className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer ${
-            typeFilter === 'all'
+          className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer ${typeFilter === 'all'
               ? 'bg-slate-900 text-white'
               : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-          }`}
+            }`}
         >
           All ({allQuestions.length})
         </button>
@@ -697,21 +823,20 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
               setCurrentIdx(0);
               setShowSummary(false);
             }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              typeFilter === t
+            className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer ${typeFilter === t
                 ? 'bg-slate-900 text-white'
                 : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
+              }`}
           >
             {renderTypeIcon(t)}
             <span>
               {t === 'conceptual'
                 ? 'Conceptual'
                 : t === 'predict_output'
-                ? 'Predict Output'
-                : t === 'find_error'
-                ? 'Find Error'
-                : 'Coding'}{' '}
+                  ? 'Predict Output'
+                  : t === 'find_error'
+                    ? 'Find Error'
+                    : 'Coding'}{' '}
               ({availableTypes[t]})
             </span>
           </button>
@@ -725,26 +850,53 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
             <div className="w-14 h-14 rounded-2xl bg-blue-50 border border-blue-200 text-blue-600 mx-auto flex items-center justify-center">
               <FileText className="w-7 h-7" />
             </div>
-            <span className="text-xs font-mono font-black uppercase tracking-wider text-blue-700">
-              {activeNote.id} Practice Summary
-            </span>
+            <div className="flex items-center justify-center gap-2 flex-wrap">
+              <span className="text-xs font-mono font-black uppercase tracking-wider text-blue-700">
+                {activeNote.id} Practice Summary
+              </span>
+              <span className="text-xs font-mono font-black px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                Attempt #{topicAttempts} Completed
+              </span>
+            </div>
             <h3 className="text-2xl font-black text-slate-900">
-              Practiced {submittedCount} of {allQuestions.length} Questions
+              Result Updated: {publishedCorrectCount} / {allQuestions.length} Correct ({publishedPct}%)
             </h3>
             <p className="text-xs text-slate-600 font-medium">
-              Correct: <strong className="text-emerald-700">{gotItCount}</strong> &bull; Wrong / Needs Retry:{' '}
-              <strong className="text-rose-600">{weakCount}</strong> &bull; Practice tests are ungraded and help you build mastery before Formal Evaluation.
+              Attempted: <strong className="text-blue-700">{publishedAttemptedCount}/{allQuestions.length}</strong> &bull; Correct:{' '}
+              <strong className="text-emerald-700">{publishedCorrectCount}</strong> &bull; Wrong / Needs Retry:{' '}
+              <strong className="text-rose-600">{publishedWrongCount}</strong>
             </p>
           </div>
 
+          {progress.attemptHistory && progress.attemptHistory.length > 0 && (
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="text-xs font-mono font-black uppercase text-slate-600">
+                Finished Attempts ({topicAttempts})
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {progress.attemptHistory.slice(0, 6).map((att) => (
+                  <div
+                    key={att.attemptNumber}
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-mono font-bold text-slate-700 flex items-center gap-2"
+                  >
+                    <span className="text-indigo-700">Attempt #{att.attemptNumber}</span>
+                    <span className="text-slate-300">|</span>
+                    <span className="text-emerald-700">{att.correctCount}/{att.totalQuestions} ({att.scorePct}%)</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
             {allQuestions.map((q, idx) => {
-              const isSubmitted = Boolean(progress.submitted[q.id]);
-              const rating = progress.ratings[q.id];
+              const isSubmitted = Boolean(publishedSubmitted[q.id]);
+              const rating = publishedRatings[q.id];
               return (
                 <div
                   key={q.id}
                   onClick={() => {
+                    updateProgress((prev) => ({ ...prev, needsFreshDraftOnReenter: false }));
                     setTypeFilter('all');
                     setCurrentIdx(idx);
                     setShowSummary(false);
@@ -758,23 +910,22 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                     <p className="text-xs font-bold text-slate-900 truncate">{q.question}</p>
                   </div>
                   <span
-                    className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-black uppercase flex-shrink-0 ${
-                      rating === 'got_it'
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-black uppercase flex-shrink-0 ${rating === 'got_it'
                         ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
                         : rating === 'review'
-                        ? 'bg-rose-100 text-rose-900 border border-rose-300'
-                        : isSubmitted
-                        ? 'bg-blue-100 text-blue-900 border border-blue-300'
-                        : 'bg-slate-200 text-slate-600'
-                    }`}
+                          ? 'bg-rose-100 text-rose-900 border border-rose-300'
+                          : isSubmitted
+                            ? 'bg-blue-100 text-blue-900 border border-blue-300'
+                            : 'bg-slate-200 text-slate-600'
+                      }`}
                   >
                     {rating === 'got_it'
                       ? 'Correct ✓'
                       : rating === 'review'
-                      ? 'Wrong ✗'
-                      : isSubmitted
-                      ? 'Checked'
-                      : 'Not Attempted'}
+                        ? 'Wrong ✗'
+                        : isSubmitted
+                          ? 'Checked'
+                          : 'Not Attempted'}
                   </span>
                 </div>
               );
@@ -783,26 +934,22 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
             <div className="flex flex-wrap items-center gap-2">
-              {weakCount > 0 && (
-                <button
-                  onClick={() => {
-                    setTypeFilter('weak');
-                    setCurrentIdx(0);
-                    setShowSummary(false);
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-extrabold cursor-pointer"
-                >
-                  Retry Needs Review ({weakCount})
-                </button>
-              )}
               <button
                 onClick={() => {
+                  updateProgress((prev) => ({ ...prev, needsFreshDraftOnReenter: false }));
                   setShowSummary(false);
                   setCurrentIdx(0);
                 }}
                 className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-extrabold cursor-pointer"
               >
                 Review Questions
+              </button>
+              <button
+                type="button"
+                onClick={handleStartNewAttempt}
+                className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold cursor-pointer"
+              >
+                Start New Attempt
               </button>
             </div>
 
@@ -825,9 +972,8 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                 Question {currentItem.num} of {allQuestions.length}
               </span>
               <span
-                className={`text-xs font-mono font-bold px-2.5 py-1 rounded-lg border flex items-center gap-1.5 ${
-                  QUESTION_TYPE_META[currentQ.type].badgeClass
-                }`}
+                className={`text-xs font-mono font-bold px-2.5 py-1 rounded-lg border flex items-center gap-1.5 ${QUESTION_TYPE_META[currentQ.type].badgeClass
+                  }`}
               >
                 {renderTypeIcon(currentQ.type)}
                 <span>{QUESTION_TYPE_META[currentQ.type].label}</span>
@@ -843,17 +989,16 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                   <button
                     key={q.id}
                     onClick={() => setCurrentIdx(idx)}
-                    className={`w-7 h-7 rounded-lg text-[11px] font-mono font-bold transition-all cursor-pointer ${
-                      isCurrent
+                    className={`w-7 h-7 rounded-lg text-[11px] font-mono font-bold transition-all cursor-pointer ${isCurrent
                         ? 'bg-blue-600 text-white shadow-xs scale-105'
                         : rating === 'got_it'
-                        ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
-                        : rating === 'review'
-                        ? 'bg-rose-100 text-rose-900 border border-rose-300'
-                        : isSub
-                        ? 'bg-blue-100 text-blue-800 border border-blue-200'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200'
-                    }`}
+                          ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                          : rating === 'review'
+                            ? 'bg-rose-100 text-rose-900 border border-rose-300'
+                            : isSub
+                              ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200'
+                      }`}
                   >
                     {num}
                   </button>
@@ -925,13 +1070,13 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                 progress.answers[currentQ.id] !== undefined
                   ? progress.answers[currentQ.id]
                   : currentQ.type === 'coding'
-                  ? CODING_STARTER_TEMPLATE
-                  : '';
+                    ? CODING_STARTER_TEMPLATE
+                    : '';
               const isSubmitted = Boolean(progress.submitted[currentQ.id]);
               const canSubmit =
                 currentQ.type === 'coding'
                   ? userText.trim().length > 0 &&
-                    userText.trim() !== CODING_STARTER_TEMPLATE.trim()
+                  userText.trim() !== CODING_STARTER_TEMPLATE.trim()
                   : userText.trim().length > 0;
 
               const isAnswerCorrect = progress.ratings[currentQ.id] === 'got_it';
@@ -951,11 +1096,10 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                       rows={currentQ.type === 'coding' ? 10 : currentQ.type === 'predict_output' ? 2 : 4}
                       placeholder={QUESTION_TYPE_META[currentQ.type].placeholder}
                       spellCheck={false}
-                      className={`w-full rounded-2xl border-2 p-4 text-xs sm:text-sm transition-all focus:outline-none ${
-                        currentQ.type === 'coding' || currentQ.type === 'predict_output' || currentQ.type === 'find_error'
+                      className={`w-full rounded-2xl border-2 p-4 text-xs sm:text-sm transition-all focus:outline-none ${currentQ.type === 'coding' || currentQ.type === 'predict_output' || currentQ.type === 'find_error'
                           ? 'font-mono bg-slate-950 text-emerald-300 border-slate-700 focus:border-emerald-500'
                           : 'font-sans bg-slate-50 text-slate-900 border-slate-200 focus:border-blue-500 focus:bg-white'
-                      } ${isSubmitted ? 'opacity-85' : ''}`}
+                        } ${isSubmitted ? 'opacity-85' : ''}`}
                     />
                   </div>
 
@@ -975,17 +1119,15 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                     <div className="space-y-4">
                       {/* Checked Verdict + Correct Answer + Explanation */}
                       <div
-                        className={`p-5 rounded-2xl border-2 space-y-3 ${
-                          isAnswerCorrect
+                        className={`p-5 rounded-2xl border-2 space-y-3 ${isAnswerCorrect
                             ? 'bg-emerald-50 border-emerald-400'
                             : 'bg-rose-50/90 border-rose-300'
-                        }`}
+                          }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span
-                            className={`text-xs font-mono font-black uppercase tracking-wider flex items-center gap-2 ${
-                              isAnswerCorrect ? 'text-emerald-900' : 'text-rose-900'
-                            }`}
+                            className={`text-xs font-mono font-black uppercase tracking-wider flex items-center gap-2 ${isAnswerCorrect ? 'text-emerald-900' : 'text-rose-900'
+                              }`}
                           >
                             {isAnswerCorrect ? (
                               <>
@@ -1001,11 +1143,10 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                           </span>
 
                           <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-black uppercase ${
-                              isAnswerCorrect
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-black uppercase ${isAnswerCorrect
                                 ? 'bg-emerald-600 text-white'
                                 : 'bg-rose-600 text-white'
-                            }`}
+                              }`}
                           >
                             {isAnswerCorrect ? 'Correct' : 'Wrong'}
                           </span>
@@ -1067,11 +1208,10 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
           {/* MCQ Explanation Box */}
           {currentQ.options && progress.submitted[currentQ.id] && (
             <div
-              className={`p-4 rounded-2xl border-2 text-xs space-y-2 ${
-                progress.answers[currentQ.id] === currentQ.correctAnswer
+              className={`p-4 rounded-2xl border-2 text-xs space-y-2 ${progress.answers[currentQ.id] === currentQ.correctAnswer
                   ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
                   : 'bg-rose-50 border-rose-300 text-rose-950'
-              }`}
+                }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono font-black uppercase text-[11px]">
@@ -1106,7 +1246,7 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
             </button>
 
             <div className="flex items-center gap-2.5">
-              {safeIdx < filteredItems.length - 1 ? (
+              {safeIdx < filteredItems.length - 1 && (
                 <button
                   type="button"
                   onClick={() => setCurrentIdx((i) => i + 1)}
@@ -1114,15 +1254,6 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                 >
                   <span>Next Question</span>
                   <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowSummary(true)}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-2 shadow-sm cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Finish Practice Test</span>
                 </button>
               )}
             </div>

@@ -14,195 +14,37 @@ import {
   Lightbulb,
   FileText,
   RotateCcw,
-  Calendar,
   X
 } from 'lucide-react';
-import { PersonalNote, MistakeVaultItem, SavedQuestionItem } from '../types';
+import { PersonalNote, MistakeVaultItem, SavedQuestionItem, NavigationTab } from '../types';
+import { LEARNING_NOTES } from '../data/learningNotes';
 
 interface MySpaceViewProps {
   onNavigateToNote: (noteId: string) => void;
   onStartEvaluation: (topicId: string) => void;
+  onNavigateTab?: (tab: NavigationTab) => void;
+  initialNotes?: PersonalNote[];
+  initialMistakes?: MistakeVaultItem[];
+  initialSavedQuestions?: SavedQuestionItem[];
+  bookmarkedNoteIds?: string[];
+  onToggleBookmarkNote?: (noteId: string) => void;
+  onSaveMySpace?: (patch: {
+    personalNotes?: PersonalNote[];
+    mistakeVault?: MistakeVaultItem[];
+    savedQuestions?: SavedQuestionItem[];
+  }) => void;
 }
-
-const STORAGE_KEY_NOTES = 'traceon_personal_notes';
-const STORAGE_KEY_MISTAKES = 'traceon_mistake_vault';
-const STORAGE_KEY_SAVED_QUESTIONS = 'traceon_saved_questions';
-
-const DEFAULT_NOTES: PersonalNote[] = [
-  {
-    id: 'note-1',
-    title: 'Integer Division Truncation Trap (C++)',
-    topicId: 'F01',
-    topicName: 'F01: Variables and Data Types',
-    content:
-      'Always remember: if both operands in a division `a / b` are integers, C++ performs integer division and drops the fractional part BEFORE assigning to any variable, even if the destination is a `double`! Always cast at least one operand with `static_cast<double>(a)`.',
-    codeSnippet: `int totalMarks = 17;
-int studentCount = 4;
-
-// ❌ TRAP: Both operands are int, result truncated to 4.0
-double wrongAvg = totalMarks / studentCount; 
-
-// ✅ CORRECT: Explicit cast preserves decimal fraction 4.25
-double correctAvg = static_cast<double>(totalMarks) / studentCount;`,
-    createdAt: '2026-03-28',
-    updatedAt: '2026-03-28',
-    tags: ['Gotcha', 'Type Casting', 'static_cast']
-  },
-  {
-    id: 'note-2',
-    title: 'Pointer Address-Of (&) vs Dereference (*)',
-    topicId: 'F06',
-    topicName: 'F06: Pointers & Memory Addresses',
-    content:
-      'Mental model trick:\n• `&x` asks: "WHERE do you live in RAM?" (returns hexadecimal address like 0x7ffd).\n• `*ptr` asks: "WHAT value is living at the address you hold?" (reads or writes that memory slot).\n• Always initialize pointers to `nullptr` to prevent undefined behavior from wild pointers.',
-    codeSnippet: `int score = 95;
-int* pScore = &score; // Stores address of score
-
-std::cout << pScore;  // Prints address: 0x7ffeef42
-std::cout << *pScore; // Dereferences: prints 95
-
-*pScore = 100;        // Changes score directly in RAM!`,
-    createdAt: '2026-03-29',
-    updatedAt: '2026-03-29',
-    tags: ['Pointers', 'Memory', 'RAM Architecture']
-  },
-  {
-    id: 'note-3',
-    title: 'Vector Capacity Doubling & Iterator Invalidation',
-    topicId: 'F07',
-    topicName: 'F07: Dynamic Memory & std::vector',
-    content:
-      'When `std::vector::push_back()` causes `size() > capacity()`, the vector allocates a new contiguous block with 2x capacity on the heap, copies or moves all elements, and deletes the old block. This invalidates all existing pointers, references, and iterators to vector elements! Use `v.reserve(N)` if final size is known in advance.',
-    codeSnippet: `std::vector<int> nums;
-nums.reserve(100); // Pre-allocates memory for 100 elements: zero reallocations!
-
-for (int i = 0; i < 100; ++i) {
-    nums.push_back(i); // O(1) guaranteed, no iterator invalidation
-}`,
-    createdAt: '2026-03-30',
-    updatedAt: '2026-03-30',
-    tags: ['std::vector', 'Amortized O(1)', 'Performance']
-  }
-];
-
-const DEFAULT_MISTAKES: MistakeVaultItem[] = [
-  {
-    id: 'mis-1',
-    topicId: 'F01',
-    topicName: 'F01: Variables and Data Types',
-    question: 'What is the output of: int a = 5; int b = 2; double c = a / b; std::cout << c; ?',
-    codeSnippet: `int a = 5;
-int b = 2;
-double c = a / b;
-std::cout << c;`,
-    studentAnswer: '2.5',
-    correctAnswer: '2',
-    misconceptionTag: 'Integer Division Truncation',
-    explanation:
-      'C++ determines operation types based on operands, not the assignment destination. Because both `a` and `b` are `int`, integer division `5 / 2` evaluates to integer `2` first. Only then is integer `2` converted to `double 2.0` (printed as 2).',
-    recommendedNoteId: 'F01',
-    recommendedNoteSection: 'Section 10: Type Conversion & static_cast',
-    resolved: false,
-    timestamp: '2026-03-29'
-  },
-  {
-    id: 'mis-2',
-    topicId: 'F06',
-    topicName: 'F06: Pointers & Memory Addresses',
-    question: 'What happens when executing: int* p; *p = 50; std::cout << *p; ?',
-    codeSnippet: `int* p; // uninitialized wild pointer!
-*p = 50; 
-std::cout << *p;`,
-    studentAnswer: 'Outputs 50',
-    correctAnswer: 'Undefined Behavior / Segmentation Fault (Crash)',
-    misconceptionTag: 'Wild Pointer Dereference',
-    explanation:
-      'Declaring a pointer `int* p;` only reserves 8 bytes on the stack to hold an address — it does NOT allocate memory for an integer. The uninitialized pointer holds garbage memory coordinates. Writing `*p = 50` attempts to write into an arbitrary memory location, resulting in crash or corruption.',
-    recommendedNoteId: 'F06',
-    recommendedNoteSection: 'Section 4: Pointer Safety & nullptr',
-    resolved: false,
-    timestamp: '2026-03-30'
-  },
-  {
-    id: 'mis-3',
-    topicId: 'F04',
-    topicName: 'F04: Loops & Iteration Control',
-    question: 'How many times does the loop body execute in: for (int i = 0; i < 5; ++i) { ... } ?',
-    codeSnippet: `for (int i = 0; i < 5; ++i) {
-    // executes 5 times for i = 0, 1, 2, 3, 4
-}`,
-    studentAnswer: '6 times',
-    correctAnswer: '5 times',
-    misconceptionTag: 'Off-by-One Loop Boundary',
-    explanation:
-      'With zero-based indexing starting at `i = 0` and strict inequality `i < 5`, the valid iterations are `0, 1, 2, 3, 4`, totaling exactly 5 executions. When `i` reaches 5, the condition `5 < 5` becomes false immediately.',
-    recommendedNoteId: 'F01',
-    recommendedNoteSection: 'Section 7: Dry Run & Iteration Counts',
-    resolved: true,
-    timestamp: '2026-03-27'
-  }
-];
-
-const DEFAULT_SAVED_QUESTIONS: SavedQuestionItem[] = [
-  {
-    id: 'sq-1',
-    topicId: 'F01',
-    topicName: 'F01: Variables and Data Types',
-    question:
-      'Which modern C++ declaration creates a compile-time constant that the compiler can evaluate during compilation and optimize into assembly immediate values?',
-    codeSnippet: `// Which keyword is specifically evaluated at compile time?
-? int BUFFER_SIZE = 1024;`,
-    options: [
-      'const int BUFFER_SIZE = 1024;',
-      'constexpr int BUFFER_SIZE = 1024;',
-      'volatile const int BUFFER_SIZE = 1024;',
-      '#define BUFFER_SIZE 1024'
-    ],
-    correctAnswer: 'constexpr int BUFFER_SIZE = 1024;',
-    explanation:
-      '`constexpr` (introduced in C++11 and expanded in C++14/17) strictly guarantees compile-time constant evaluation. `const` only guarantees read-only semantics at runtime, while `#define` is an untyped preprocessor macro without scope.',
-    savedAt: '2026-03-28'
-  },
-  {
-    id: 'sq-2',
-    topicId: 'F06',
-    topicName: 'F06: Pointers & Memory Addresses',
-    question:
-      'Given an array `int arr[5] = {10, 20, 30, 40, 50};` and pointer `int* p = arr + 2;`, what is the value of `*(p + 1)`?',
-    codeSnippet: `int arr[5] = {10, 20, 30, 40, 50};
-int* p = arr + 2; // p points to index 2 (value 30)
-std::cout << *(p + 1);`,
-    options: ['20', '30', '40', '50'],
-    correctAnswer: '40',
-    explanation:
-      '`arr + 2` evaluates to the address of `arr[2]` (value 30). Then `p + 1` advances the pointer by one `sizeof(int)` step to index 3. Dereferencing `*(p + 1)` retrieves the element at `arr[3]`, which is 40.',
-    savedAt: '2026-03-29'
-  },
-  {
-    id: 'sq-3',
-    topicId: 'F07',
-    topicName: 'F07: Dynamic Memory & std::vector',
-    question:
-      'What is the worst-case and amortized time complexity of inserting an element at the back of a `std::vector` using `push_back()`?',
-    codeSnippet: `std::vector<int> v;
-// What is the time complexity of push_back()?
-v.push_back(42);`,
-    options: [
-      'Worst-case O(1), Amortized O(1)',
-      'Worst-case O(N), Amortized O(1)',
-      'Worst-case O(N), Amortized O(N)',
-      'Worst-case O(log N), Amortized O(1)'
-    ],
-    correctAnswer: 'Worst-case O(N), Amortized O(1)',
-    explanation:
-      'Normally, `push_back` is O(1) constant time when space remains. When capacity is exceeded, it must allocate new heap memory and copy all N elements, taking O(N) worst-case. Because capacity doubles (geometric expansion), the amortized cost per operation across many insertions is O(1).',
-    savedAt: '2026-03-30'
-  }
-];
 
 export const MySpaceView: React.FC<MySpaceViewProps> = ({
   onNavigateToNote,
-  onStartEvaluation
+  onStartEvaluation,
+  onNavigateTab,
+  initialNotes,
+  initialMistakes,
+  initialSavedQuestions,
+  bookmarkedNoteIds = [],
+  onToggleBookmarkNote,
+  onSaveMySpace
 }) => {
   const [activeTab, setActiveTab] = useState<'notes' | 'mistakes' | 'saved' | 'bookmarks'>('notes');
   const [notes, setNotes] = useState<PersonalNote[]>([]);
@@ -227,52 +69,28 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
   const [newTags, setNewTags] = useState('Gotcha, C++');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Initialize and load from localStorage
+  // Hydrate personal workspace directly from DB-backed props (zero dummy fallbacks)
   useEffect(() => {
-    try {
-      const storedNotes = localStorage.getItem(STORAGE_KEY_NOTES) || localStorage.getItem('algopath_personal_notes');
-      if (storedNotes) {
-        setNotes(JSON.parse(storedNotes));
-      } else {
-        setNotes(DEFAULT_NOTES);
-        localStorage.setItem(STORAGE_KEY_NOTES, JSON.stringify(DEFAULT_NOTES));
-      }
+    setNotes(Array.isArray(initialNotes) ? initialNotes : []);
+    setMistakes(Array.isArray(initialMistakes) ? initialMistakes : []);
+    setSavedQuestions(Array.isArray(initialSavedQuestions) ? initialSavedQuestions : []);
+  }, [initialNotes, initialMistakes, initialSavedQuestions]);
 
-      const storedMistakes = localStorage.getItem(STORAGE_KEY_MISTAKES) || localStorage.getItem('algopath_mistake_vault');
-      if (storedMistakes) {
-        setMistakes(JSON.parse(storedMistakes));
-      } else {
-        setMistakes(DEFAULT_MISTAKES);
-        localStorage.setItem(STORAGE_KEY_MISTAKES, JSON.stringify(DEFAULT_MISTAKES));
-      }
-
-      const storedSQ = localStorage.getItem(STORAGE_KEY_SAVED_QUESTIONS) || localStorage.getItem('algopath_saved_questions');
-      if (storedSQ) {
-        setSavedQuestions(JSON.parse(storedSQ));
-      } else {
-        setSavedQuestions(DEFAULT_SAVED_QUESTIONS);
-        localStorage.setItem(STORAGE_KEY_SAVED_QUESTIONS, JSON.stringify(DEFAULT_SAVED_QUESTIONS));
-      }
-    } catch {
-      setNotes(DEFAULT_NOTES);
-      setMistakes(DEFAULT_MISTAKES);
-      setSavedQuestions(DEFAULT_SAVED_QUESTIONS);
-    }
-  }, []);
+  const savedLearningNotes = LEARNING_NOTES.filter((n) => bookmarkedNoteIds.includes(n.id));
 
   const saveNotesToStorage = (updatedNotes: PersonalNote[]) => {
     setNotes(updatedNotes);
-    localStorage.setItem(STORAGE_KEY_NOTES, JSON.stringify(updatedNotes));
+    onSaveMySpace?.({ personalNotes: updatedNotes });
   };
 
   const saveMistakesToStorage = (updatedMistakes: MistakeVaultItem[]) => {
     setMistakes(updatedMistakes);
-    localStorage.setItem(STORAGE_KEY_MISTAKES, JSON.stringify(updatedMistakes));
+    onSaveMySpace?.({ mistakeVault: updatedMistakes });
   };
 
   const saveSavedQuestionsToStorage = (updatedSQ: SavedQuestionItem[]) => {
     setSavedQuestions(updatedSQ);
-    localStorage.setItem(STORAGE_KEY_SAVED_QUESTIONS, JSON.stringify(updatedSQ));
+    onSaveMySpace?.({ savedQuestions: updatedSQ });
   };
 
   // Actions
@@ -280,22 +98,12 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
     e.preventDefault();
     if (!newTitle.trim() || !newContent.trim()) return;
 
-    const topicNameMap: Record<string, string> = {
-      F01: 'F01: Variables & Data Types',
-      F02: 'F02: Operators & Expressions',
-      F03: 'F03: Conditionals & Decisions',
-      F04: 'F04: Loops & Iterations',
-      F05: 'F05: Functions & Passing',
-      F06: 'F06: Pointers & Memory',
-      F07: 'F07: Dynamic Memory & Vectors',
-      'D01-A01': 'Arrays: Introduction & Traversal'
-    };
-
+    const matchedNote = LEARNING_NOTES.find((n) => n.id === newTopicId);
     const newNote: PersonalNote = {
       id: `note-${Date.now()}`,
       title: newTitle.trim(),
       topicId: newTopicId,
-      topicName: topicNameMap[newTopicId] || newTopicId,
+      topicName: matchedNote ? `${matchedNote.id}: ${matchedNote.title}` : newTopicId,
       content: newContent.trim(),
       codeSnippet: newCode.trim() ? newCode.trim() : undefined,
       createdAt: new Date().toISOString().split('T')[0],
@@ -410,7 +218,7 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
                 {notes.length}
               </span>
               <span className="text-[11px] text-emerald-700 font-bold mt-0.5 block">
-                {notes.length} Active in Local Storage
+                {notes.length} Saved to Your Account
               </span>
             </div>
             <div className="w-12 h-12 rounded-xl bg-emerald-50 border-2 border-emerald-200 flex items-center justify-center text-emerald-600 shadow-xs">
@@ -459,22 +267,22 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
           </div>
         </div>
 
-        {/* Spaced Retention Status */}
+        {/* Saved Lesson Notes from Learning Path */}
         <div className="lightning-border-emerald p-[2px] rounded-2xl shadow-sm">
           <div className="lightning-inner p-5 rounded-[14px] flex items-center justify-between">
             <div>
               <span className="text-[11px] font-mono text-slate-500 font-bold uppercase tracking-wider block">
-                Next Spaced Review
+                Saved Lessons
               </span>
               <span className="text-3xl font-black text-slate-950 mt-1 block">
-                2 Days
+                {savedLearningNotes.length}
               </span>
               <span className="text-[11px] text-emerald-700 font-bold mt-0.5 block">
-                Interval: 48h Retention Cycle
+                {savedLearningNotes.length > 0 ? 'Ready to Continue Reading' : 'Bookmark notes in Learning Path'}
               </span>
             </div>
             <div className="w-12 h-12 rounded-xl bg-amber-50 border-2 border-amber-200 flex items-center justify-center text-amber-600 shadow-xs">
-              <Calendar className="w-6 h-6" />
+              <Bookmark className="w-6 h-6" />
             </div>
           </div>
         </div>
@@ -549,7 +357,7 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
             }`}
           >
             <Bookmark className="w-4 h-4" />
-            <span>Bookmarks &amp; Resources</span>
+            <span>Saved Lessons ({savedLearningNotes.length})</span>
           </button>
 
         </div>
@@ -584,10 +392,11 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
                 className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               >
                 <option value="all">All Topics ({notes.length})</option>
-                <option value="F01">F01: Variables &amp; Data Types</option>
-                <option value="F06">F06: Pointers &amp; Memory</option>
-                <option value="F07">F07: Dynamic Memory &amp; Vectors</option>
-                <option value="D01-A01">Arrays &amp; Traversal</option>
+                {LEARNING_NOTES.map((ln) => (
+                  <option key={ln.id} value={ln.id}>
+                    {ln.id}: {ln.title}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -767,7 +576,28 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
 
           {/* Mistakes List */}
           <div className="space-y-5">
-            {filteredMistakes.map((m) => (
+            {filteredMistakes.length === 0 ? (
+              <div className="bg-white p-12 rounded-3xl border-2 border-dashed border-slate-300 text-center space-y-4">
+                <AlertTriangle className="w-12 h-12 text-slate-400 mx-auto" />
+                <h3 className="text-lg font-black text-slate-900">
+                  {mistakes.length === 0 ? 'No Evaluation Errors Logged Yet' : 'No Matching Mistakes'}
+                </h3>
+                <p className="text-xs text-slate-600 max-w-md mx-auto">
+                  {mistakes.length === 0
+                    ? 'Whenever you answer a question incorrectly in Graded Evaluation, it is automatically captured here with its explanation and recommended study note.'
+                    : 'Switch the filter above to view all resolved or active review mistakes.'}
+                </p>
+                {mistakes.length === 0 && (
+                  <button
+                    onClick={() => onStartEvaluation('F01')}
+                    className="neon-btn-primary px-5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <span>Take an Evaluation</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            ) : filteredMistakes.map((m) => (
               <div
                 key={m.id}
                 className={`p-[2px] rounded-3xl shadow-sm transition-all ${
@@ -909,7 +739,22 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
           </div>
 
           <div className="space-y-6">
-            {savedQuestions.map((q) => {
+            {savedQuestions.length === 0 ? (
+              <div className="bg-white p-12 rounded-3xl border-2 border-dashed border-slate-300 text-center space-y-4">
+                <RotateCcw className="w-12 h-12 text-slate-400 mx-auto" />
+                <h3 className="text-lg font-black text-slate-900">No Saved Evaluation Questions Yet</h3>
+                <p className="text-xs text-slate-600 max-w-md mx-auto">
+                  Click &ldquo;Save Question&rdquo; while taking any Graded Evaluation or Practice Test to build your personal revision deck here.
+                </p>
+                <button
+                  onClick={() => onStartEvaluation('F01')}
+                  className="neon-btn-cyan px-5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <span>Explore Evaluations</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : savedQuestions.map((q) => {
               const selectedOpt = quizAnswers[q.id];
               const isChecked = quizChecked[q.id];
               const isCorrect = selectedOpt === q.correctAnswer;
@@ -1087,79 +932,60 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
             </div>
 
             <div className="space-y-4">
-              
-              <div className="bg-white p-5 rounded-2xl border-2 border-slate-200 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                    F01
-                  </span>
-                  <span className="text-[11px] font-mono text-slate-400 font-bold">
-                    Est. 45 mins
-                  </span>
+              {savedLearningNotes.length === 0 ? (
+                <div className="bg-white p-8 rounded-2xl border-2 border-dashed border-slate-300 text-center space-y-3">
+                  <Bookmark className="w-10 h-10 text-slate-400 mx-auto" />
+                  <h4 className="text-sm font-black text-slate-900">No Bookmarked Notes Yet</h4>
+                  <p className="text-xs text-slate-600 max-w-sm mx-auto">
+                    Click &ldquo;Save Note&rdquo; inside any lesson in Learning Path and it will appear here so you can jump right back in.
+                  </p>
+                  <button
+                    onClick={() => (onNavigateTab ? onNavigateTab('learning-path') : onNavigateToNote('F01'))}
+                    className="neon-btn-primary px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>Browse Learning Path Notes</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <h4 className="text-sm font-black text-slate-950">
-                  Variables and Data Types in Modern C++
-                </h4>
-                <p className="text-xs text-slate-600 font-medium">
-                  Memory bytes, type overflow, static_cast conversions, and std::numeric_limits.
-                </p>
-                <button
-                  onClick={() => onNavigateToNote('F01')}
-                  className="w-full neon-btn-primary py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2"
-                >
-                  <span>Read Note F01</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="bg-white p-5 rounded-2xl border-2 border-slate-200 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                    F06
-                  </span>
-                  <span className="text-[11px] font-mono text-slate-400 font-bold">
-                    Est. 60 mins
-                  </span>
-                </div>
-                <h4 className="text-sm font-black text-slate-950">
-                  Pointers &amp; Memory Addresses
-                </h4>
-                <p className="text-xs text-slate-600 font-medium">
-                  Address-of operator (&amp;), dereference (*), nullptr safety, and pointer arithmetic.
-                </p>
-                <button
-                  onClick={() => onNavigateToNote('F06')}
-                  className="w-full neon-btn-primary py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2"
-                >
-                  <span>Read Note F06</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="bg-white p-5 rounded-2xl border-2 border-slate-200 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-cyan-50 text-cyan-800 border border-cyan-200">
-                    F07
-                  </span>
-                  <span className="text-[11px] font-mono text-slate-400 font-bold">
-                    Est. 55 mins
-                  </span>
-                </div>
-                <h4 className="text-sm font-black text-slate-950">
-                  Dynamic Memory &amp; std::vector
-                </h4>
-                <p className="text-xs text-slate-600 font-medium">
-                  Heap allocation with new/delete, vector capacity geometric doubling, and memory leaks.
-                </p>
-                <button
-                  onClick={() => onNavigateToNote('F07')}
-                  className="w-full neon-btn-cyan py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2"
-                >
-                  <span>Read Note F07</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
+              ) : (
+                savedLearningNotes.map((savedNote) => (
+                  <div
+                    key={savedNote.id}
+                    className="bg-white p-5 rounded-2xl border-2 border-emerald-200/90 shadow-sm space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          {savedNote.id}
+                        </span>
+                        <span className="text-[11px] font-mono font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                          You saved this note &bull; Ready to continue?
+                        </span>
+                      </div>
+                      {onToggleBookmarkNote && (
+                        <button
+                          onClick={() => onToggleBookmarkNote(savedNote.id)}
+                          className="p-1 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer"
+                          title="Remove from Saved Lessons"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    <h4 className="text-sm font-black text-slate-950">{savedNote.title}</h4>
+                    <p className="text-xs text-slate-600 font-medium line-clamp-2">
+                      {savedNote.subtitle || savedNote.purpose}
+                    </p>
+                    <button
+                      onClick={() => onNavigateToNote(savedNote.id)}
+                      className="w-full neon-btn-primary py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <span>Continue Note {savedNote.id}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
           </div>
 
@@ -1260,7 +1086,7 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
                     Write Personal Study Note
                   </h3>
                   <span className="text-xs text-slate-500 font-medium">
-                    Saved directly to your browser's persistent storage.
+                    Saved directly to your account.
                   </span>
                 </div>
               </div>
@@ -1299,14 +1125,11 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
                     onChange={(e) => setNewTopicId(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   >
-                    <option value="F01">F01: Variables &amp; Data Types</option>
-                    <option value="F02">F02: Operators &amp; Expressions</option>
-                    <option value="F03">F03: Conditionals &amp; Decisions</option>
-                    <option value="F04">F04: Loops &amp; Iteration</option>
-                    <option value="F05">F05: Functions &amp; Passing</option>
-                    <option value="F06">F06: Pointers &amp; Memory</option>
-                    <option value="F07">F07: Dynamic Memory &amp; Vectors</option>
-                    <option value="D01-A01">Arrays &amp; Traversal</option>
+                    {LEARNING_NOTES.map((ln) => (
+                      <option key={ln.id} value={ln.id}>
+                        {ln.id}: {ln.title}
+                      </option>
+                    ))}
                   </select>
                 </div>
 

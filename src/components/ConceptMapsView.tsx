@@ -38,7 +38,12 @@ import {
 } from '../data/conceptMapGraph';
 import { PLACEMENT_QUESTION_BANK } from '../data/placementQuestionBank';
 import { NavigationTab, StudentDashboardData } from '../types';
-import { loadTopicPracticeStore } from './TopicPracticeTest';
+import { getCalibrationLockState } from '../services/learnerEngine';
+import {
+  loadCompletedNotes,
+  loadSolvedProblemIds,
+  loadTopicPracticeScoped
+} from '../services/userStorage';
 
 export interface ConceptMapsViewProps {
   dashboardData?: StudentDashboardData | null;
@@ -276,24 +281,27 @@ export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
   const [showMyPathOnly, setShowMyPathOnly] = useState<boolean>(false);
   const [routeDisplayMode, setRouteDisplayMode] = useState<'guided' | 'all'>('guided');
 
-  // Read live persisted student progress from localStorage alongside dashboardData
+  // Read live persisted per-user progress from scoped storage alongside dashboardData
+  const userScope = dashboardData?.email || dashboardData?.studentId;
   const [completedNotes, setCompletedNotes] = useState<Record<string, boolean>>({});
   const [solvedProblemIds, setSolvedProblemIds] = useState<string[]>([]);
-  const [practiceStore, setPracticeStore] = useState(() => loadTopicPracticeStore());
+  const [practiceStore, setPracticeStore] = useState(() => loadTopicPracticeScoped(userScope));
 
   useEffect(() => {
-    try {
-      const savedNotes = localStorage.getItem('algopath_completed_notes_v1');
-      if (savedNotes) setCompletedNotes(JSON.parse(savedNotes));
-    } catch (_) { }
+    setCompletedNotes(loadCompletedNotes(userScope));
+    setSolvedProblemIds(loadSolvedProblemIds(userScope));
+    setPracticeStore(loadTopicPracticeScoped(userScope));
+  }, [dashboardData, userScope]);
 
-    try {
-      const savedSolved = localStorage.getItem('traceon_solved_problem_ids');
-      if (savedSolved) setSolvedProblemIds(JSON.parse(savedSolved));
-    } catch (_) { }
-
-    setPracticeStore(loadTopicPracticeStore());
-  }, [dashboardData]);
+  const calibrationLockState = useMemo(
+    () =>
+      getCalibrationLockState(dashboardData, {
+        completedNotes,
+        solvedProblemIds,
+        practiceStore
+      }),
+    [dashboardData, completedNotes, solvedProblemIds, practiceStore]
+  );
 
   const graph = useMemo(() => buildConceptGraphData(), []);
   const layout = useMemo(() => computeLayout(), []);
@@ -727,13 +735,18 @@ export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
             <span>{showMyPathOnly ? 'Showing My Path' : 'Highlight My Path'}</span>
           </button>
 
-          {onOpenLevelModal && (
+          {onOpenLevelModal && !calibrationLockState.isLocked && (
             <button
               type="button"
               onClick={onOpenLevelModal}
-              className="px-2.5 py-1.5 rounded-xl border border-[#dde2ea] bg-white hover:bg-[#f4f6f9] text-slate-800 text-xs font-semibold cursor-pointer transition-colors"
+              className="px-2.5 py-1.5 rounded-xl border border-[#dde2ea] bg-white hover:bg-[#f4f6f9] text-slate-800 text-xs font-semibold cursor-pointer transition-colors inline-flex items-center gap-1.5"
+              title="Choose your starting level and topics"
             >
-              Choose/Change Level
+              <span>
+                {calibrationLockState.canGraceEdit
+                  ? 'Edit Starting Path'
+                  : 'Choose Starting Level'}
+              </span>
             </button>
           )}
         </div>
@@ -1316,30 +1329,84 @@ export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
                 </>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateToNote(selectedNodeId)}
-                    className="px-3 py-2 rounded-lg bg-[#14a37a] hover:bg-[#118c69] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                    <span>Notes</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onStartEvaluation(selectedNodeId, 'practice')}
-                    className="px-3 py-2 rounded-lg bg-[#f4f6f9] hover:bg-[#e8ecf2] text-[#18202b] border border-[#dde2ea] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <Code2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>Practice</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onStartEvaluation(selectedNodeId, 'evaluation')}
-                    className="px-3 py-2 rounded-lg bg-[#2f9bdc] hover:bg-[#2388c7] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>Evaluate</span>
-                  </button>
+                  {(() => {
+                    const isNodeLocked = selectedProgress.accessState === 'locked';
+                    const canChallenge = selectedProgress.canChallengeUnlock;
+                    const lockHint = selectedProgress.missingPrereqsLabel
+                      ? `Locked — pass ≥80% eval on: ${selectedProgress.missingPrereqsLabel}`
+                      : 'Locked — complete prerequisites first';
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isNodeLocked}
+                          onClick={() => !isNodeLocked && onNavigateToNote(selectedNodeId)}
+                          title={isNodeLocked ? lockHint : 'Open module notes'}
+                          className={`px-3 py-2 rounded-lg font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors ${
+                            isNodeLocked
+                              ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                              : 'bg-[#14a37a] hover:bg-[#118c69] text-white cursor-pointer'
+                          }`}
+                        >
+                          {isNodeLocked ? (
+                            <Lock className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>Notes</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isNodeLocked}
+                          onClick={() => !isNodeLocked && onStartEvaluation(selectedNodeId, 'practice')}
+                          title={isNodeLocked ? lockHint : 'Practice drills for this module'}
+                          className={`px-3 py-2 rounded-lg font-semibold text-xs flex items-center justify-center gap-1.5 border transition-colors ${
+                            isNodeLocked
+                              ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                              : 'bg-[#f4f6f9] hover:bg-[#e8ecf2] text-[#18202b] border-[#dde2ea] cursor-pointer'
+                          }`}
+                        >
+                          {isNodeLocked ? (
+                            <Lock className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <Code2 className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>Practice</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isNodeLocked && !canChallenge}
+                          onClick={() =>
+                            (!isNodeLocked || canChallenge) &&
+                            onStartEvaluation(selectedNodeId, 'evaluation')
+                          }
+                          title={
+                            isNodeLocked
+                              ? canChallenge
+                                ? 'Pass ≥80% Test-Out Challenge to unlock this branch!'
+                                : lockHint
+                              : 'Take graded evaluation (≥80% for Mastery)'
+                          }
+                          className={`px-3 py-2 rounded-lg font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors ${
+                            isNodeLocked && !canChallenge
+                              ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                              : isNodeLocked && canChallenge
+                                ? 'bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer shadow-sm'
+                                : 'bg-[#2f9bdc] hover:bg-[#2388c7] text-white cursor-pointer'
+                          }`}
+                        >
+                          {isNodeLocked && !canChallenge ? (
+                            <Lock className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>
+                            {isNodeLocked && canChallenge ? 'Test Out (≥80%)' : 'Evaluate'}
+                          </span>
+                        </button>
+                      </>
+                    );
+                  })()}
                 </>
               )}
 
@@ -1499,7 +1566,9 @@ export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
                     </strong>
                   </div>
                   <div className="bg-white p-2.5 rounded-lg border border-[#dde2ea]">
-                    <span className="text-[#6b7482] block text-[10px]">Practice Drill</span>
+                    <span className="text-[#6b7482] block text-[10px]">
+                      Practice Drill{selectedProgress.practiceAttempts > 0 ? ` • ${selectedProgress.practiceAttempts} attempt${selectedProgress.practiceAttempts === 1 ? '' : 's'}` : ''}
+                    </span>
                     <strong className="text-[#18202b]">
                       {selectedProgress.practiceGotIt}/{selectedProgress.practiceTotal} OK
                       {selectedProgress.practiceNeedsReview > 0
@@ -1549,11 +1618,7 @@ export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
                             const pStatus = nodeProgress[edge.from]?.status || 'lock';
                             return (
                               <li key={edge.id}>
-                                <button
-                                  type="button"
-                                  onClick={() => focusAndScrollToNode(edge.from)}
-                                  className="w-full text-left px-2.5 py-2 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-[#f4f6f9] flex items-start gap-2 cursor-pointer text-xs"
-                                >
+                                <div className="w-full text-left px-2.5 py-2 rounded-lg border border-slate-200 bg-slate-50/40 flex items-start gap-2 cursor-default select-none text-xs">
                                   <span
                                     className="w-2.5 h-2.5 rounded-full shrink-0 mt-1"
                                     style={{ backgroundColor: STATUS_META[pStatus].color }}
@@ -1576,7 +1641,7 @@ export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
                                       {edge.reason}
                                     </div>
                                   </div>
-                                </button>
+                                </div>
                               </li>
                             );
                           })}
@@ -1599,12 +1664,10 @@ export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
                               : '#6366f1';
                             return (
                               <li key={edge.id}>
-                                <button
-                                  type="button"
-                                  onClick={() => focusAndScrollToNode(edge.to)}
-                                  className={`w-full text-left px-2.5 py-2 rounded-lg border flex items-start gap-2 cursor-pointer text-xs ${nextMatch
-                                    ? 'bg-indigo-50/60 border-indigo-200 hover:bg-indigo-100/70'
-                                    : 'border-slate-200 hover:border-cyan-300 hover:bg-[#f4f6f9]'
+                                <div
+                                  className={`w-full text-left px-2.5 py-2 rounded-lg border flex items-start gap-2 cursor-default select-none text-xs ${nextMatch
+                                    ? 'bg-indigo-50/60 border-indigo-200'
+                                    : 'border-slate-200 bg-slate-50/40'
                                     }`}
                                 >
                                   <span
@@ -1631,7 +1694,7 @@ export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
                                       {edge.reason}
                                     </div>
                                   </div>
-                                </button>
+                                </div>
                               </li>
                             );
                           })}
@@ -1653,11 +1716,7 @@ export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
                               NODE_TITLES[targetId] || nextMatch?.title || targetId;
                             return (
                               <li key={edge.id}>
-                                <button
-                                  type="button"
-                                  onClick={() => focusAndScrollToNode(targetId)}
-                                  className="w-full text-left px-2.5 py-2 rounded-lg border border-violet-200/80 bg-violet-50/30 hover:bg-violet-50 flex items-start gap-2 cursor-pointer text-xs transition-colors"
-                                >
+                                <div className="w-full text-left px-2.5 py-2 rounded-lg border border-violet-200/80 bg-violet-50/30 flex items-start gap-2 cursor-default select-none text-xs">
                                   <span
                                     className="w-2.5 h-2.5 rounded-full shrink-0 mt-1"
                                     style={{
@@ -1679,7 +1738,7 @@ export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
                                       {edge.reason}
                                     </div>
                                   </div>
-                                </button>
+                                </div>
                               </li>
                             );
                           })}
@@ -1769,11 +1828,9 @@ export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
                         </div>
 
                         {c.connections.map((conn, idx) => (
-                          <button
+                          <div
                             key={`${c.id}-${conn.target.id}-${idx}`}
-                            type="button"
-                            onClick={() => focusAndScrollToNode(conn.target.noteId)}
-                            className="w-full text-left mt-1 ml-2.5 pl-2 pr-1.5 py-1 border-l-2 border-[#b4bcc8] hover:bg-[#f4f6f9] text-[#6b7482] text-xs cursor-pointer rounded-r-md transition-colors block"
+                            className="w-full text-left mt-1 ml-2.5 pl-2 pr-1.5 py-1 border-l-2 border-[#b4bcc8] text-[#6b7482] text-xs cursor-default select-none block"
                           >
                             <span>{LINK_LABELS[conn.kind][conn.outgoing ? 0 : 1]} </span>
                             <b className="text-[#18202b] font-semibold">{conn.target.code}</b>{' '}
@@ -1781,7 +1838,7 @@ export const ConceptMapsView: React.FC<ConceptMapsViewProps> = ({
                             <span className="text-[10px] font-mono text-[#2f9bdc]">
                               ({conn.target.noteId})
                             </span>
-                          </button>
+                          </div>
                         ))}
                       </div>
                     ))}
