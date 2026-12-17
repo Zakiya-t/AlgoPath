@@ -17,6 +17,7 @@ import { CodingLabView } from './components/CodingLabView';
 import { VisualizerPageView } from './components/VisualizerPageView';
 import { ProblemCatalogView } from './components/ProblemCatalogView';
 import { ProfileSettingsView } from './components/ProfileSettingsView';
+import { DsaTutorChatbot } from './components/DsaTutorChatbot';
 import {
   AuthMode,
   NavigationTab,
@@ -124,7 +125,18 @@ const AppContent: React.FC = () => {
   const [evaluationTopic, setEvaluationTopic] = useState<string>('F01');
   const [evaluationEntryMode, setEvaluationEntryMode] = useState<'overview' | 'practice' | 'evaluation'>('overview');
   const [isFormalExamActive, setIsFormalExamActive] = useState<boolean>(false);
+  const [isPracticeTestActive, setIsPracticeTestActive] = useState<boolean>(false);
   const [examLockNotice, setExamLockNotice] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isFormalExamActive) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isFormalExamActive]);
   const [activeNoteId, setActiveNoteId] = useState<string>('F01');
   const [activeConceptId, setActiveConceptId] = useState<string | null>(null);
   const [noteNavNonce, setNoteNavNonce] = useState<number>(0);
@@ -548,6 +560,7 @@ const AppContent: React.FC = () => {
               onPracticeAttempt={handleRecordPracticeAttempt}
               onPracticeFinish={handleRecordPracticeFinish}
               onExamLockChange={setIsFormalExamActive}
+              onPracticeLockChange={setIsPracticeTestActive}
             />
           )}
 
@@ -647,6 +660,16 @@ const AppContent: React.FC = () => {
               </div>
             )}
         </main>
+
+        {/* Strict C++ DSA & App Navigation AI Tutor (automatically hidden during Practice & Formal Tests) */}
+        <DsaTutorChatbot
+          isFormalExamActive={isFormalExamActive || isPracticeTestActive}
+          currentTab={currentTab}
+          dashboardData={data}
+          onNavigateTab={handleSelectTab}
+          onNavigateToNote={handleNavigateToNote}
+          onOpenVisualizer={handleOpenVisualizer}
+        />
       </div>
     );
   }

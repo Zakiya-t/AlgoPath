@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
+  Bookmark,
   BookOpen,
   CheckCircle2,
   Code2,
@@ -19,7 +20,7 @@ import {
 } from 'lucide-react';
 import { LEARNING_NOTES, getNoteById } from '../data/learningNotes';
 import { NodeProgressSnapshot } from '../data/conceptMapGraph';
-import { LearningNote, ModuleId, PracticeQuestion } from '../types';
+import { LearningNote, ModuleId, PracticeQuestion, SavedQuestionItem } from '../types';
 import {
   loadTopicPracticeScoped,
   PracticeAiEvaluation,
@@ -316,6 +317,8 @@ interface TopicPracticeTestProps {
   initialTopicId?: string;
   startInCatalog?: boolean;
   nodeProgress?: Record<string, NodeProgressSnapshot>;
+  savedQuestions?: SavedQuestionItem[];
+  onToggleSaveQuestion?: (item: SavedQuestionItem) => void;
   onTopicChange?: (topicId: string) => void;
   onViewModeChange?: (mode: 'catalog' | 'test') => void;
   onNavigateToNote: (noteId: string) => void;
@@ -328,6 +331,8 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
   initialTopicId = 'F01',
   startInCatalog = false,
   nodeProgress,
+  savedQuestions = [],
+  onToggleSaveQuestion,
   onTopicChange,
   onViewModeChange,
   onNavigateToNote,
@@ -1299,6 +1304,38 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                 {renderTypeIcon(currentQ.type)}
                 <span>{QUESTION_TYPE_META[currentQ.type].label}</span>
               </span>
+              {onToggleSaveQuestion && (() => {
+                const isSaved = savedQuestions.some(
+                  (sq) => sq.id === currentQ.id || sq.question === currentQ.question
+                );
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onToggleSaveQuestion({
+                        id: currentQ.id,
+                        topicId: activeNote.id,
+                        topicName: `${activeNote.id}: ${activeNote.title}`,
+                        source: 'practice',
+                        question: currentQ.question,
+                        codeSnippet: currentQ.codeSnippet || undefined,
+                        options: currentQ.options || [],
+                        correctAnswer: currentQ.correctAnswer || '',
+                        explanation: currentQ.explanation || '',
+                        savedAt: new Date().toISOString().split('T')[0]
+                      })
+                    }
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition-all cursor-pointer ${
+                      isSaved
+                        ? 'bg-amber-50 border-amber-300 text-amber-800'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-current text-amber-500' : ''}`} />
+                    <span>{isSaved ? 'Saved' : 'Save Question'}</span>
+                  </button>
+                );
+              })()}
             </div>
 
             <div className="flex flex-wrap items-center gap-1">

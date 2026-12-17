@@ -362,6 +362,7 @@ export interface SavedQuestionItem {
   id: string;
   topicId: string;
   topicName: string;
+  source?: 'practice' | 'formal';
   question: string;
   codeSnippet?: string;
   options: string[];

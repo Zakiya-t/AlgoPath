@@ -26,6 +26,7 @@ import {
 } from '../data/conceptMapGraph';
 import { MistakeVaultItem, OnboardingProfile, PracticeQuestion, StudentDashboardData } from '../types';
 import { PracticeAiEvaluation, PracticeVerdict } from './userStorage';
+import { registerQuestionFingerprint, expireAssessmentFingerprints } from './semanticFingerprint';
 
 export interface CodingSubmissionRow {
   id: string;
@@ -1446,8 +1447,32 @@ export const startAgentEvaluationSession = async (params: {
           topicUpper,
           codingProblems.map((p) => p.title)
         );
+        const localSessionId = `local_eval_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+        codingProblems.forEach((p) => {
+          registerQuestionFingerprint({
+            assessmentId: localSessionId,
+            questionId: p.id,
+            topic: topicUpper,
+            concept: p.title,
+            difficulty: p.difficulty || 'Intermediate',
+            questionText: `${p.title}\n${p.prompt}\n${p.inputFormat || ''}\n${p.outputFormat || ''}`,
+          });
+        });
+
+        mcqs.forEach((q) => {
+          registerQuestionFingerprint({
+            assessmentId: localSessionId,
+            questionId: q.id,
+            topic: topicUpper,
+            concept: q.concept || topicUpper,
+            difficulty: 'Intermediate',
+            questionText: `${q.question}\n${q.codeSnippet || ''}\n${(q.options || []).join(' ')}`,
+          });
+        });
+
         return {
-          sessionId: `local_eval_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          sessionId: localSessionId,
           startedAt: nowIso,
           source: 'local_agent',
           topicId: topicUpper,
@@ -1580,6 +1605,7 @@ export const submitAgentEvaluationSession = async (params: {
   timeTakenSeconds?: number;
 }): Promise<AgentEvaluationGradeResult> => {
   const { session } = params;
+  expireAssessmentFingerprints(session.sessionId);
   const problemsList =
     session.codingProblems && session.codingProblems.length > 0
       ? session.codingProblems

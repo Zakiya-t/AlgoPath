@@ -804,7 +804,7 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
             </button>
           </div>
 
-          <div className="space-y-6">
+          <div className="space-y-8">
             {savedQuestions.length === 0 ? (
               <div className="bg-white p-12 rounded-3xl border-2 border-dashed border-slate-300 text-center space-y-4">
                 <RotateCcw className="w-12 h-12 text-slate-400 mx-auto" />
@@ -820,160 +820,239 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-            ) : savedQuestions.map((q) => {
-              const selectedOpt = quizAnswers[q.id];
-              const isChecked = quizChecked[q.id];
-              const isCorrect = selectedOpt === q.correctAnswer;
+            ) : (
+              (() => {
+                const practiceSaved = savedQuestions.filter((q) => q.source === 'practice');
+                const formalSaved = savedQuestions.filter((q) => q.source !== 'practice');
 
-              return (
-                <div
-                  key={q.id}
-                  className="lightning-border-cyan p-[2px] rounded-3xl shadow-sm hover:shadow-md transition-shadow"
-                >
-                  <div className="lightning-inner p-6 sm:p-7 rounded-[22px] space-y-5 bg-white">
-                    
-                    {/* Header */}
-                    <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2.5 py-0.5 rounded text-[10px] font-mono font-bold bg-cyan-50 text-cyan-800 border border-cyan-200">
-                          {q.topicId}
-                        </span>
-                        <span className="text-xs font-mono font-bold text-slate-600">
-                          {q.topicName}
-                        </span>
-                      </div>
+                const renderSavedCard = (q: SavedQuestionItem, badgeLabel: 'PRACTICE' | 'FORMAL') => {
+                  const selectedOpt = quizAnswers[q.id];
+                  const isChecked = quizChecked[q.id];
+                  const isCorrect = selectedOpt === q.correctAnswer;
+                  const hasOptions = Array.isArray(q.options) && q.options.length > 0;
 
-                      <button
-                        onClick={() => handleDeleteSavedQuestion(q.id)}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                        title="Remove from Saved"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                  return (
+                    <div
+                      key={q.id}
+                      className="lightning-border-cyan p-[2px] rounded-3xl shadow-sm hover:shadow-md transition-shadow"
+                    >
+                      <div className="lightning-inner p-6 sm:p-7 rounded-[22px] space-y-5 bg-white">
+                        {/* Header */}
+                        <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`px-2.5 py-0.5 rounded text-[10px] font-mono font-black border ${
+                                badgeLabel === 'PRACTICE'
+                                  ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                  : 'bg-purple-50 text-purple-800 border-purple-200'
+                              }`}
+                            >
+                              {badgeLabel}
+                            </span>
+                            <span className="px-2.5 py-0.5 rounded text-[10px] font-mono font-bold bg-cyan-50 text-cyan-800 border border-cyan-200">
+                              {q.topicId}
+                            </span>
+                            <span className="text-xs font-mono font-bold text-slate-600">
+                              {q.topicName}
+                            </span>
+                          </div>
 
-                    {/* Question */}
-                    <div className="space-y-3">
-                      <h4 className="text-base font-bold text-slate-900 leading-snug">
-                        {q.question}
-                      </h4>
-
-                      {q.codeSnippet && (
-                        <pre className="p-3 bg-slate-900 rounded-xl font-mono text-xs text-emerald-300 overflow-x-auto shadow-inner">
-                          <code>{q.codeSnippet}</code>
-                        </pre>
-                      )}
-                    </div>
-
-                    {/* Interactive Multiple Choice Options */}
-                    <div className="space-y-2 pt-1">
-                      {q.options.map((opt, optIdx) => {
-                        const isChosen = selectedOpt === opt;
-                        const isThisCorrect = opt === q.correctAnswer;
-
-                        let style = 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100';
-                        if (isChosen && !isChecked) {
-                          style = 'bg-cyan-50 border-cyan-500 text-cyan-950 font-bold ring-2 ring-cyan-500/20';
-                        }
-                        if (isChecked) {
-                          if (isThisCorrect) {
-                            style = 'bg-emerald-50 border-emerald-500 text-emerald-950 font-bold ring-2 ring-emerald-500/20';
-                          } else if (isChosen && !isThisCorrect) {
-                            style = 'bg-rose-50 border-rose-400 text-rose-950 font-bold';
-                          }
-                        }
-
-                        return (
                           <button
-                            key={optIdx}
-                            disabled={isChecked}
-                            onClick={() =>
-                              setQuizAnswers((prev) => ({ ...prev, [q.id]: opt }))
-                            }
-                            className={`w-full text-left p-3.5 rounded-xl border text-xs transition-all flex items-center justify-between gap-3 ${style}`}
+                            onClick={() => handleDeleteSavedQuestion(q.id)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                            title="Remove from Saved"
                           >
-                            <div className="flex items-center gap-3">
-                              <span className="w-6 h-6 rounded-lg bg-white border border-slate-300 font-mono font-bold text-[11px] flex items-center justify-center text-slate-600">
-                                {String.fromCharCode(65 + optIdx)}
-                              </span>
-                              <span>{opt}</span>
-                            </div>
-
-                            {isChecked && isThisCorrect && (
-                              <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                            )}
-                            {isChecked && isChosen && !isThisCorrect && (
-                              <XCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Check Answer / Reset Action */}
-                    <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100">
-                      {!isChecked ? (
-                        <button
-                          disabled={!selectedOpt}
-                          onClick={() =>
-                            setQuizChecked((prev) => ({ ...prev, [q.id]: true }))
-                          }
-                          className="px-5 py-2 rounded-xl text-xs font-black bg-cyan-600 hover:bg-cyan-700 disabled:opacity-50 text-white shadow-xs transition-colors"
-                        >
-                          Check Answer
-                        </button>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`text-xs font-black px-2.5 py-1 rounded-md ${
-                              isCorrect
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
-                          >
-                            {isCorrect ? '✅ Correct!' : '❌ Incorrect!'}
-                          </span>
-                          <button
-                            onClick={() => {
-                              setQuizChecked((prev) => ({ ...prev, [q.id]: false }));
-                              setQuizAnswers((prev) => {
-                                const copy = { ...prev };
-                                delete copy[q.id];
-                                return copy;
-                              });
-                            }}
-                            className="px-3 py-1 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 border border-slate-200"
-                          >
-                            Re-try
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
-                      )}
 
-                      <button
-                        onClick={() => onNavigateToNote(q.topicId)}
-                        className="text-xs font-bold text-cyan-700 hover:text-cyan-800 flex items-center gap-1"
-                      >
-                        <span>Open Theory Note</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
+                        {/* Question */}
+                        <div className="space-y-3">
+                          <h4 className="text-base font-bold text-slate-900 leading-snug whitespace-pre-line">
+                            {q.question}
+                          </h4>
+
+                          {q.codeSnippet && (
+                            <pre className="p-3 bg-slate-900 rounded-xl font-mono text-xs text-emerald-300 overflow-x-auto shadow-inner">
+                              <code>{q.codeSnippet}</code>
+                            </pre>
+                          )}
+                        </div>
+
+                        {/* Interactive Multiple Choice Options */}
+                        {hasOptions ? (
+                          <div className="space-y-2 pt-1">
+                            {q.options.map((opt, optIdx) => {
+                              const isChosen = selectedOpt === opt;
+                              const isThisCorrect = opt === q.correctAnswer;
+
+                              let style = 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100';
+                              if (isChosen && !isChecked) {
+                                style = 'bg-cyan-50 border-cyan-500 text-cyan-950 font-bold ring-2 ring-cyan-500/20';
+                              }
+                              if (isChecked) {
+                                if (isThisCorrect) {
+                                  style = 'bg-emerald-50 border-emerald-500 text-emerald-950 font-bold ring-2 ring-emerald-500/20';
+                                } else if (isChosen && !isThisCorrect) {
+                                  style = 'bg-rose-50 border-rose-400 text-rose-950 font-bold';
+                                }
+                              }
+
+                              return (
+                                <button
+                                  key={optIdx}
+                                  disabled={isChecked}
+                                  onClick={() =>
+                                    setQuizAnswers((prev) => ({ ...prev, [q.id]: opt }))
+                                  }
+                                  className={`w-full text-left p-3.5 rounded-xl border text-xs transition-all flex items-center justify-between gap-3 ${style}`}
+                                >
+                                  <div className="flex items-center gap-3">
+                                    <span className="w-6 h-6 rounded-lg bg-white border border-slate-300 font-mono font-bold text-[11px] flex items-center justify-center text-slate-600">
+                                      {String.fromCharCode(65 + optIdx)}
+                                    </span>
+                                    <span>{opt}</span>
+                                  </div>
+
+                                  {isChecked && isThisCorrect && (
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                                  )}
+                                  {isChecked && isChosen && !isThisCorrect && (
+                                    <XCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+
+                        {/* Check Answer / Reset Action */}
+                        <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100">
+                          {hasOptions ? (
+                            !isChecked ? (
+                              <button
+                                disabled={!selectedOpt}
+                                onClick={() =>
+                                  setQuizChecked((prev) => ({ ...prev, [q.id]: true }))
+                                }
+                                className="px-5 py-2 rounded-xl text-xs font-black bg-cyan-600 hover:bg-cyan-700 disabled:opacity-50 text-white shadow-xs transition-colors"
+                              >
+                                Check Answer
+                              </button>
+                            ) : (
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`text-xs font-black px-2.5 py-1 rounded-md ${
+                                    isCorrect
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-rose-100 text-rose-800'
+                                  }`}
+                                >
+                                  {isCorrect ? '✅ Correct!' : '❌ Incorrect!'}
+                                </span>
+                                <button
+                                  onClick={() => {
+                                    setQuizChecked((prev) => ({ ...prev, [q.id]: false }));
+                                    setQuizAnswers((prev) => {
+                                      const copy = { ...prev };
+                                      delete copy[q.id];
+                                      return copy;
+                                    });
+                                  }}
+                                  className="px-3 py-1 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 border border-slate-200"
+                                >
+                                  Re-try
+                                </button>
+                              </div>
+                            )
+                          ) : (
+                            <button
+                              onClick={() =>
+                                setQuizChecked((prev) => ({ ...prev, [q.id]: !prev[q.id] }))
+                              }
+                              className="px-5 py-2 rounded-xl text-xs font-black bg-cyan-600 hover:bg-cyan-700 text-white shadow-xs transition-colors"
+                            >
+                              {isChecked ? 'Hide Solution / Notes' : 'Show Solution / Notes'}
+                            </button>
+                          )}
+
+                          <button
+                            onClick={() => onNavigateToNote(q.topicId)}
+                            className="text-xs font-bold text-cyan-700 hover:text-cyan-800 flex items-center gap-1"
+                          >
+                            <span>Open Theory Note</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {/* Detailed Explanation when checked */}
+                        {isChecked && (
+                          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                            {!hasOptions && q.correctAnswer && (
+                              <div className="text-xs font-mono font-bold text-emerald-800 mb-1">
+                                Answer: {q.correctAnswer}
+                              </div>
+                            )}
+                            <span className="text-[10px] font-mono font-bold uppercase text-slate-500">
+                              Explanation:
+                            </span>
+                            <p className="text-xs text-slate-800 font-medium leading-relaxed whitespace-pre-line">
+                              {q.explanation}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                };
+
+                return (
+                  <>
+                    {/* Subpart 1: Practice Questions */}
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                        <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-blue-50 text-blue-800 border border-blue-200">
+                            PART 1
+                          </span>
+                          <span>Practice Questions ({practiceSaved.length})</span>
+                        </h4>
+                      </div>
+                      {practiceSaved.length === 0 ? (
+                        <div className="p-6 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-xs text-slate-500 text-center">
+                          No Practice Questions saved yet. Click &ldquo;Save Question&rdquo; in Topic Practice Tests to add some here.
+                        </div>
+                      ) : (
+                        <div className="space-y-5">
+                          {practiceSaved.map((q) => renderSavedCard(q, 'PRACTICE'))}
+                        </div>
+                      )}
                     </div>
 
-                    {/* Detailed Explanation when checked */}
-                    {isChecked && (
-                      <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                        <span className="text-[10px] font-mono font-bold uppercase text-slate-500">
-                          Explanation:
-                        </span>
-                        <p className="text-xs text-slate-800 font-medium leading-relaxed">
-                          {q.explanation}
-                        </p>
+                    {/* Subpart 2: Formal Assessment Questions */}
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                        <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-purple-50 text-purple-800 border border-purple-200">
+                            PART 2
+                          </span>
+                          <span>Formal Assessment Questions ({formalSaved.length})</span>
+                        </h4>
                       </div>
-                    )}
-
-                  </div>
-                </div>
-              );
-            })}
+                      {formalSaved.length === 0 ? (
+                        <div className="p-6 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-xs text-slate-500 text-center">
+                          No Formal Assessment questions saved yet. Click &ldquo;Save Question&rdquo; during a Formal Assessment to add some here.
+                        </div>
+                      ) : (
+                        <div className="space-y-5">
+                          {formalSaved.map((q) => renderSavedCard(q, 'FORMAL'))}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                );
+              })()
+            )}
           </div>
 
         </div>
