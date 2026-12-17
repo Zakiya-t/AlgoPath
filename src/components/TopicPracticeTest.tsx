@@ -6,12 +6,13 @@ import {
   BookOpen,
   CheckCircle2,
   Code2,
-
   FileText,
   HelpCircle,
+  Loader2,
   Lock,
   RotateCcw,
   Send,
+  Sparkles,
   Terminal,
   Wrench,
   XCircle
@@ -21,10 +22,17 @@ import { NodeProgressSnapshot } from '../data/conceptMapGraph';
 import { LearningNote, ModuleId, PracticeQuestion } from '../types';
 import {
   loadTopicPracticeScoped,
+  PracticeAiEvaluation,
   PracticeAttemptRecord,
+  PracticeVerdict,
   saveTopicPracticeScoped,
   ScopedPracticeEntry
 } from '../services/userStorage';
+import {
+  evaluatePracticeAnswerWithAI,
+  PracticeAttemptAnswerItem,
+  savePracticeAttemptToDb
+} from '../services/questionBankService';
 
 export type TopicPracticeProgress = ScopedPracticeEntry;
 
@@ -102,31 +110,99 @@ const extractKeywords = (text: string): string[] => {
   return Array.from(new Set(tokens));
 };
 
-const evaluatePracticeAnswer = (
+const evaluatePracticeAnswerFallback = (
   q: PracticeQuestion,
   userAnswer: string
-): 'got_it' | 'review' => {
+): PracticeAiEvaluation => {
   const trimmed = userAnswer.trim();
-  if (!trimmed) return 'review';
+  if (!trimmed) {
+    return {
+      verdict: 'incorrect',
+      scorePct: 0,
+      feedback: 'No answer provided.',
+      evaluatedBy: 'offline_fallback'
+    };
+  }
 
   if (q.options) {
-    return userAnswer === q.correctAnswer ? 'got_it' : 'review';
+    const ok = userAnswer === q.correctAnswer;
+    return {
+      verdict: ok ? 'correct' : 'incorrect',
+      scorePct: ok ? 100 : 0,
+      feedback: ok ? 'Matches the correct option.' : 'Does not match the expected option.',
+      evaluatedBy: 'offline_fallback'
+    };
   }
 
   if (q.type === 'predict_output') {
-    return normalizeText(trimmed) === normalizeText(q.correctAnswer) ? 'got_it' : 'review';
+    const u = normalizeText(trimmed);
+    const ref = normalizeText(q.correctAnswer);
+    if (u === ref) {
+      return {
+        verdict: 'correct',
+        scorePct: 100,
+        feedback: 'Predicted output matches exactly.',
+        evaluatedBy: 'offline_fallback'
+      };
+    }
+    const refTokens = extractKeywords(ref);
+    const hits = refTokens.filter((t) => u.includes(t)).length;
+    if (refTokens.length > 1 && hits >= Math.ceil(refTokens.length * 0.5)) {
+      return {
+        verdict: 'partial',
+        scorePct: 60,
+        feedback: 'Partially matched the expected output; check exact values or formatting.',
+        whatWasMissing: 'Some expected output tokens or formatting differed.',
+        evaluatedBy: 'offline_fallback'
+      };
+    }
+    return {
+      verdict: 'incorrect',
+      scorePct: 0,
+      feedback: 'Predicted output differs from expected trace output.',
+      evaluatedBy: 'offline_fallback'
+    };
   }
 
   if (q.type === 'find_error') {
     const userCodeNorm = normalizeCode(trimmed);
     const refCodeNorm = normalizeCode(q.correctAnswer);
-    if (refCodeNorm && userCodeNorm.includes(refCodeNorm)) return 'got_it';
+    if (refCodeNorm && userCodeNorm.includes(refCodeNorm)) {
+      return {
+        verdict: 'correct',
+        scorePct: 100,
+        feedback: 'Bug and corrected code match expected fix.',
+        evaluatedBy: 'offline_fallback'
+      };
+    }
 
     const keyTokens = extractKeywords(q.correctAnswer);
-    if (keyTokens.length === 0) return 'review';
     const userLower = trimmed.toLowerCase();
     const matched = keyTokens.filter((tok) => userLower.includes(tok));
-    return matched.length >= Math.ceil(keyTokens.length * 0.65) ? 'got_it' : 'review';
+    if (keyTokens.length > 0 && matched.length >= Math.ceil(keyTokens.length * 0.65)) {
+      return {
+        verdict: 'correct',
+        scorePct: 90,
+        feedback: 'Identified the bug and provided key correction details.',
+        evaluatedBy: 'offline_fallback'
+      };
+    }
+    if (keyTokens.length > 0 && matched.length >= Math.ceil(keyTokens.length * 0.35)) {
+      return {
+        verdict: 'partial',
+        scorePct: 55,
+        feedback: 'Partially identified the bug, but the exact fix or explanation is incomplete.',
+        whatWasRight: matched.slice(0, 4).join(', '),
+        whatWasMissing: 'Include both why it fails and the exact corrected C++ statement.',
+        evaluatedBy: 'offline_fallback'
+      };
+    }
+    return {
+      verdict: 'incorrect',
+      scorePct: 0,
+      feedback: 'Could not verify the bug cause or corrected C++ fix.',
+      evaluatedBy: 'offline_fallback'
+    };
   }
 
   if (q.type === 'coding') {
@@ -134,11 +210,22 @@ const evaluatePracticeAnswer = (
     const userCodeNorm = normalizeCode(trimmed);
     const refCodeNorm = normalizeCode(refSource);
     if (!userCodeNorm || userCodeNorm === normalizeCode(CODING_STARTER_TEMPLATE)) {
-      return 'review';
+      return {
+        verdict: 'incorrect',
+        scorePct: 0,
+        feedback: 'Starter template was not modified.',
+        evaluatedBy: 'offline_fallback'
+      };
     }
-    if (refCodeNorm && userCodeNorm === refCodeNorm) return 'got_it';
+    if (refCodeNorm && userCodeNorm === refCodeNorm) {
+      return {
+        verdict: 'correct',
+        scorePct: 100,
+        feedback: 'Solution matches reference implementation.',
+        evaluatedBy: 'offline_fallback'
+      };
+    }
 
-    // Check essential output / structure markers from the reference solution
     const hasOutputStmt = /cout|printf|return/.test(trimmed);
     const refLiterals = Array.from(refSource.matchAll(/["']([^"'\n]{2,})["']/g)).map((m) =>
       m[1].toLowerCase().trim()
@@ -154,19 +241,67 @@ const evaluatePracticeAnswer = (
       hasFloatCastOrDecimal &&
       (refLiterals.length === 0 || literalHits.length >= Math.ceil(refLiterals.length * 0.5))
     ) {
-      return 'got_it';
+      return {
+        verdict: 'correct',
+        scorePct: 90,
+        feedback: 'Core C++ structure and outputs match the exercise requirements.',
+        evaluatedBy: 'offline_fallback'
+      };
     }
-    return 'review';
+    if (hasOutputStmt) {
+      return {
+        verdict: 'partial',
+        scorePct: 55,
+        feedback: 'Valid C++ output syntax present, but verify logic, edge cases, or types.',
+        evaluatedBy: 'offline_fallback'
+      };
+    }
+    return {
+      verdict: 'incorrect',
+      scorePct: 0,
+      feedback: 'Missing required C++ output / computation logic.',
+      evaluatedBy: 'offline_fallback'
+    };
   }
 
-  // conceptual / descriptive: keyword coverage against official answer
-  if (normalizeText(trimmed) === normalizeText(q.correctAnswer)) return 'got_it';
+  // conceptual / descriptive
+  if (normalizeText(trimmed) === normalizeText(q.correctAnswer)) {
+    return {
+      verdict: 'correct',
+      scorePct: 100,
+      feedback: 'Clear and complete conceptual answer.',
+      evaluatedBy: 'offline_fallback'
+    };
+  }
   const keyTerms = extractKeywords(q.correctAnswer);
-  if (keyTerms.length === 0) return 'review';
   const userLower = trimmed.toLowerCase();
-  const hitCount = keyTerms.filter((term) => userLower.includes(term)).length;
+  const matchedTerms = keyTerms.filter((term) => userLower.includes(term));
   const required = Math.max(1, Math.ceil(keyTerms.length * 0.45));
-  return hitCount >= required ? 'got_it' : 'review';
+  if (keyTerms.length > 0 && matchedTerms.length >= required) {
+    return {
+      verdict: 'correct',
+      scorePct: 90,
+      feedback: 'Covers the expected concept accurately.',
+      whatWasRight: matchedTerms.slice(0, 5).join(', '),
+      evaluatedBy: 'offline_fallback'
+    };
+  }
+  if (keyTerms.length > 0 && matchedTerms.length >= 1) {
+    return {
+      verdict: 'partial',
+      scorePct: 50,
+      feedback: 'Partially right — touches on key idea(s), but misses some details asked in the question.',
+      whatWasRight: matchedTerms.slice(0, 4).join(', '),
+      whatWasMissing: 'Compare with all parts of the official answer below.',
+      evaluatedBy: 'offline_fallback'
+    };
+  }
+  return {
+    verdict: 'incorrect',
+    scorePct: 0,
+    feedback: 'Answer misses the core concept asked in the prompt.',
+    evaluatedBy: 'offline_fallback'
+  };
 };
 
 export const loadTopicPracticeStore = (): Record<string, TopicPracticeProgress> => {
@@ -215,6 +350,7 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
   const [store, setStore] = useState<Record<string, TopicPracticeProgress>>(() =>
     loadTopicPracticeStore()
   );
+  const [evaluatingQId, setEvaluatingQId] = useState<string | null>(null);
 
   useEffect(() => {
     const resolved = getNoteById(initialTopicId);
@@ -256,9 +392,17 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
     return counts;
   }, [allQuestions]);
 
-  const weakCount = useMemo(
-    () => allQuestions.filter((q) => progress.ratings[q.id] === 'review').length,
-    [allQuestions, progress.ratings]
+  const partialCount = useMemo(
+    () => allQuestions.filter((q) => progress.verdicts?.[q.id] === 'partial').length,
+    [allQuestions, progress.verdicts]
+  );
+
+  const wrongOnlyCount = useMemo(
+    () =>
+      allQuestions.filter(
+        (q) => progress.ratings[q.id] === 'review' && progress.verdicts?.[q.id] !== 'partial'
+      ).length,
+    [allQuestions, progress.ratings, progress.verdicts]
   );
 
   const indexedQuestions = useMemo(
@@ -304,6 +448,8 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
             submitted: {},
             answers: {},
             ratings: {},
+            verdicts: {},
+            aiFeedback: {},
             needsFreshDraftOnReenter: false
           }
         };
@@ -332,21 +478,39 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
     }));
   };
 
-  const handleSubmitAttempt = (q: PracticeQuestion) => {
+  const handleSubmitAttempt = async (q: PracticeQuestion) => {
     const rawAnswer = progress.answers[q.id] || '';
-    const verdict = evaluatePracticeAnswer(q, rawAnswer);
+    if (!rawAnswer.trim() || evaluatingQId === q.id) return;
 
-    updateProgress((prev) => ({
-      ...prev,
-      answers: { ...prev.answers, [q.id]: rawAnswer },
-      submitted: { ...prev.submitted, [q.id]: true },
-      ratings: { ...prev.ratings, [q.id]: verdict },
-      needsFreshDraftOnReenter: false
-    }));
+    setEvaluatingQId(q.id);
+    try {
+      const aiEval = await evaluatePracticeAnswerWithAI({
+        topicId: activeNote.id,
+        topicTitle: activeNote.title,
+        question: q,
+        userAnswer: rawAnswer,
+        fallbackEvaluate: () => evaluatePracticeAnswerFallback(q, rawAnswer)
+      });
+
+      const rating: 'got_it' | 'review' = aiEval.verdict === 'correct' ? 'got_it' : 'review';
+
+      updateProgress((prev) => ({
+        ...prev,
+        answers: { ...prev.answers, [q.id]: rawAnswer },
+        submitted: { ...prev.submitted, [q.id]: true },
+        ratings: { ...prev.ratings, [q.id]: rating },
+        verdicts: { ...(prev.verdicts || {}), [q.id]: aiEval.verdict },
+        aiFeedback: { ...(prev.aiFeedback || {}), [q.id]: aiEval },
+        needsFreshDraftOnReenter: false
+      }));
+    } finally {
+      setEvaluatingQId((prevId) => (prevId === q.id ? null : prevId));
+    }
   };
 
   const handleSelectMcqOption = (q: PracticeQuestion, option: string) => {
     const isCorrect = option === q.correctAnswer;
+    const verdict: PracticeVerdict = isCorrect ? 'correct' : 'incorrect';
     updateProgress((prev) => ({
       ...prev,
       answers: { ...prev.answers, [q.id]: option },
@@ -355,6 +519,7 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
         ...prev.ratings,
         [q.id]: isCorrect ? 'got_it' : 'review'
       },
+      verdicts: { ...(prev.verdicts || {}), [q.id]: verdict },
       needsFreshDraftOnReenter: false
     }));
   };
@@ -363,12 +528,18 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
     updateProgress((prev) => {
       const nextSubmitted = { ...prev.submitted };
       const nextRatings = { ...prev.ratings };
+      const nextVerdicts = { ...(prev.verdicts || {}) };
+      const nextAiFeedback = { ...(prev.aiFeedback || {}) };
       delete nextSubmitted[questionId];
       delete nextRatings[questionId];
+      delete nextVerdicts[questionId];
+      delete nextAiFeedback[questionId];
       return {
         ...prev,
         submitted: nextSubmitted,
         ratings: nextRatings,
+        verdicts: nextVerdicts,
+        aiFeedback: nextAiFeedback,
         needsFreshDraftOnReenter: false
       };
     });
@@ -384,6 +555,8 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
           submitted: {},
           answers: {},
           ratings: {},
+          verdicts: {},
+          aiFeedback: {},
           needsFreshDraftOnReenter: false
         }
       };
@@ -402,19 +575,58 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
       ratings: {}
     };
     const draftSubmitted = { ...(cur.submitted || {}) };
+    const draftAnswers = { ...(cur.answers || {}) };
     const draftRatings = { ...(cur.ratings || {}) };
+    const draftVerdicts = { ...(cur.verdicts || {}) };
+    const draftAiFeedback = { ...(cur.aiFeedback || {}) };
     const totalQs = allQuestions.length;
     const finishedAttempted = allQuestions.filter((q) => draftSubmitted[q.id]).length;
+    const finishedNotAttempted = Math.max(0, totalQs - finishedAttempted);
     const finishedCorrect = allQuestions.filter((q) => draftRatings[q.id] === 'got_it').length;
-    const finishedWrong = allQuestions.filter((q) => draftRatings[q.id] === 'review').length;
+    const finishedPartial = allQuestions.filter((q) => draftVerdicts[q.id] === 'partial').length;
+    const finishedWrong = allQuestions.filter(
+      (q) => draftRatings[q.id] === 'review' && draftVerdicts[q.id] !== 'partial'
+    ).length;
     const scorePct = totalQs > 0 ? Math.round((finishedCorrect / totalQs) * 100) : 0;
     const nextAttempts = (cur.attempts || 0) + 1;
     const finishedAt = new Date().toISOString();
+
+    const attemptedItems: PracticeAttemptAnswerItem[] = [];
+    allQuestions.forEach((q, idx) => {
+      if (!draftSubmitted[q.id]) return;
+      const rating = draftRatings[q.id];
+      const verdict: PracticeVerdict =
+        draftVerdicts[q.id] || (rating === 'got_it' ? 'correct' : 'incorrect');
+      const aiEval = draftAiFeedback[q.id];
+      attemptedItems.push({
+        questionId: q.id,
+        questionNumber: idx + 1,
+        questionType: QUESTION_TYPE_META[q.type].label,
+        questionPrompt: q.question,
+        userAnswer: draftAnswers[q.id] || '',
+        verdict,
+        scorePct:
+          typeof aiEval?.scorePct === 'number'
+            ? aiEval.scorePct
+            : verdict === 'correct'
+              ? 100
+              : verdict === 'partial'
+                ? 50
+                : 0,
+        feedback: aiEval?.feedback || (q.options ? q.explanation : undefined),
+        whatWasRight: aiEval?.whatWasRight,
+        whatWasMissing: aiEval?.whatWasMissing,
+        referenceAnswer: q.correctAnswer,
+        evaluatedBy: aiEval?.evaluatedBy || (q.options ? 'mcq_check' : undefined),
+        compilerStatus: aiEval?.compilerStatus ?? null
+      });
+    });
 
     const attemptRecord: PracticeAttemptRecord = {
       attemptNumber: nextAttempts,
       attemptedCount: finishedAttempted,
       correctCount: finishedCorrect,
+      partialCount: finishedPartial,
       wrongCount: finishedWrong,
       totalQuestions: totalQs,
       scorePct,
@@ -425,7 +637,10 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
       ...cur,
       attempts: nextAttempts,
       publishedSubmitted: draftSubmitted,
+      publishedAnswers: draftAnswers,
       publishedRatings: draftRatings,
+      publishedVerdicts: draftVerdicts,
+      publishedAiFeedback: draftAiFeedback,
       lastAttemptedCount: finishedAttempted,
       lastCorrectCount: finishedCorrect,
       lastWrongCount: finishedWrong,
@@ -439,6 +654,20 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
     setStore(nextStore);
     saveTopicPracticeStore(nextStore);
     onPracticeFinish?.(activeNote.id, finishedEntry);
+    void savePracticeAttemptToDb({
+      topicId: activeNote.id,
+      topicName: activeNote.title,
+      attemptNumber: nextAttempts,
+      attemptedCount: finishedAttempted,
+      notAttemptedCount: finishedNotAttempted,
+      correctCount: finishedCorrect,
+      partialCount: finishedPartial,
+      wrongCount: finishedWrong,
+      totalQuestions: totalQs,
+      scorePercentage: scorePct,
+      attemptedItems,
+      finishedAt
+    });
     setShowSummary(true);
   };
 
@@ -449,10 +678,17 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
   const gotItCount = allQuestions.filter((q) => progress.ratings[q.id] === 'got_it').length;
   const topicAttempts = progress.attempts || 0;
   const publishedSubmitted = progress.publishedSubmitted || {};
+  const publishedAnswers = progress.publishedAnswers || progress.answers || {};
   const publishedRatings = progress.publishedRatings || {};
+  const publishedVerdicts = progress.publishedVerdicts || {};
+  const publishedAiFeedback = progress.publishedAiFeedback || progress.aiFeedback || {};
   const publishedAttemptedCount = allQuestions.filter((q) => publishedSubmitted[q.id]).length;
+  const publishedNotAttemptedCount = Math.max(0, allQuestions.length - publishedAttemptedCount);
   const publishedCorrectCount = allQuestions.filter((q) => publishedRatings[q.id] === 'got_it').length;
-  const publishedWrongCount = allQuestions.filter((q) => publishedRatings[q.id] === 'review').length;
+  const publishedPartialCount = allQuestions.filter((q) => publishedVerdicts[q.id] === 'partial').length;
+  const publishedWrongCount = allQuestions.filter(
+    (q) => publishedRatings[q.id] === 'review' && publishedVerdicts[q.id] !== 'partial'
+  ).length;
   const publishedPct =
     allQuestions.length > 0 ? Math.round((publishedCorrectCount / allQuestions.length) * 100) : 0;
 
@@ -735,8 +971,9 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
             <span className="text-[11px] font-mono font-black uppercase px-2.5 py-0.5 rounded-md bg-blue-600 text-white">
               Practice Test &bull; {activeNote.id}
             </span>
-            <span className="text-xs font-mono font-bold text-slate-600">
-              Ungraded &bull; Answer First, Then Review Explanation
+            <span className="text-xs font-mono font-bold text-slate-600 inline-flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+              AI-Evaluated &bull; Accepts Valid Alternatives &amp; Partial Answers
             </span>
           </div>
 
@@ -772,8 +1009,14 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
 
             <div className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-mono font-bold text-slate-700">
               Correct: <strong className="text-emerald-700">{gotItCount}</strong>
+              {partialCount > 0 && (
+                <>
+                  <span className="mx-2 text-slate-300">|</span>
+                  Partial: <strong className="text-amber-600">{partialCount}</strong>
+                </>
+              )}
               <span className="mx-2 text-slate-300">|</span>
-              Wrong: <strong className="text-rose-600">{weakCount}</strong>
+              Wrong: <strong className="text-rose-600">{wrongOnlyCount}</strong>
             </div>
 
             <button
@@ -862,16 +1105,25 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
               Result Updated: {publishedCorrectCount} / {allQuestions.length} Correct ({publishedPct}%)
             </h3>
             <p className="text-xs text-slate-600 font-medium">
-              Attempted: <strong className="text-blue-700">{publishedAttemptedCount}/{allQuestions.length}</strong> &bull; Correct:{' '}
-              <strong className="text-emerald-700">{publishedCorrectCount}</strong> &bull; Wrong / Needs Retry:{' '}
-              <strong className="text-rose-600">{publishedWrongCount}</strong>
+              Attempted: <strong className="text-blue-700">{publishedAttemptedCount}/{allQuestions.length}</strong>{' '}
+              &bull; Not Attempted:{' '}
+              <strong className="text-slate-600">{publishedNotAttemptedCount}</strong> &bull; Correct:{' '}
+              <strong className="text-emerald-700">{publishedCorrectCount}</strong>
+              {publishedPartialCount > 0 && (
+                <>
+                  {' '}
+                  &bull; Partially Right:{' '}
+                  <strong className="text-amber-600">{publishedPartialCount}</strong>
+                </>
+              )}{' '}
+              &bull; Wrong: <strong className="text-rose-600">{publishedWrongCount}</strong>
             </p>
           </div>
 
           {progress.attemptHistory && progress.attemptHistory.length > 0 && (
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
               <div className="text-xs font-mono font-black uppercase text-slate-600">
-                Finished Attempts ({topicAttempts})
+                Finished Attempts ({topicAttempts}) &bull; Full History Saved in My Space
               </div>
               <div className="flex flex-wrap gap-2">
                 {progress.attemptHistory.slice(0, 6).map((att) => (
@@ -888,48 +1140,117 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
             </div>
           )}
 
-          <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
-            {allQuestions.map((q, idx) => {
-              const isSubmitted = Boolean(publishedSubmitted[q.id]);
-              const rating = publishedRatings[q.id];
-              return (
-                <div
-                  key={q.id}
-                  onClick={() => {
-                    updateProgress((prev) => ({ ...prev, needsFreshDraftOnReenter: false }));
-                    setTypeFilter('all');
-                    setCurrentIdx(idx);
-                    setShowSummary(false);
-                  }}
-                  className="p-3.5 rounded-2xl border border-slate-200 hover:border-blue-300 bg-slate-50/70 hover:bg-blue-50/40 flex items-center justify-between gap-4 cursor-pointer transition-all"
-                >
-                  <div className="min-w-0">
-                    <span className="text-[10px] font-mono font-bold uppercase text-slate-500">
-                      Q{idx + 1} &bull; {QUESTION_TYPE_META[q.type].label}
-                    </span>
-                    <p className="text-xs font-bold text-slate-900 truncate">{q.question}</p>
+          <div className="space-y-3 max-h-[30rem] overflow-y-auto pr-1">
+            {(() => {
+              const attemptedRows = allQuestions
+                .map((q, idx) => ({ q, idx }))
+                .filter(({ q }) => Boolean(publishedSubmitted[q.id]));
+
+              if (attemptedRows.length === 0) {
+                return (
+                  <div className="p-6 rounded-2xl border border-dashed border-slate-300 bg-slate-50 text-center text-xs text-slate-600">
+                    No questions were attempted in Attempt #{topicAttempts} ({publishedNotAttemptedCount} not attempted).
                   </div>
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-black uppercase flex-shrink-0 ${rating === 'got_it'
-                        ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
-                        : rating === 'review'
-                          ? 'bg-rose-100 text-rose-900 border border-rose-300'
-                          : isSubmitted
-                            ? 'bg-blue-100 text-blue-900 border border-blue-300'
-                            : 'bg-slate-200 text-slate-600'
-                      }`}
+                );
+              }
+
+              return attemptedRows.map(({ q, idx }) => {
+                const rating = publishedRatings[q.id];
+                const pVerdict = publishedVerdicts[q.id];
+                const userAnswer = publishedAnswers[q.id] || '';
+                const aiFeedback = publishedAiFeedback[q.id];
+                const isCodeStyle =
+                  q.type === 'coding' || q.type === 'find_error' || q.type === 'predict_output';
+
+                return (
+                  <div
+                    key={q.id}
+                    onClick={() => {
+                      updateProgress((prev) => ({ ...prev, needsFreshDraftOnReenter: false }));
+                      setTypeFilter('all');
+                      setCurrentIdx(idx);
+                      setShowSummary(false);
+                    }}
+                    className="p-4 rounded-2xl border border-slate-200 hover:border-blue-300 bg-slate-50/70 hover:bg-blue-50/30 space-y-2.5 cursor-pointer transition-all"
                   >
-                    {rating === 'got_it'
-                      ? 'Correct ✓'
-                      : rating === 'review'
-                        ? 'Wrong ✗'
-                        : isSubmitted
-                          ? 'Checked'
-                          : 'Not Attempted'}
-                  </span>
-                </div>
-              );
-            })}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <span className="text-[10px] font-mono font-bold uppercase text-slate-500 block">
+                          Q{idx + 1} &bull; {QUESTION_TYPE_META[q.type].label}
+                        </span>
+                        <p className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
+                          {q.question}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        {aiFeedback && typeof aiFeedback.scorePct === 'number' && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-white text-slate-700 border border-slate-200">
+                            {aiFeedback.scorePct}%
+                          </span>
+                        )}
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-black uppercase ${rating === 'got_it' || pVerdict === 'correct'
+                              ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                              : pVerdict === 'partial'
+                                ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                : 'bg-rose-100 text-rose-900 border border-rose-300'
+                            }`}
+                        >
+                          {rating === 'got_it' || pVerdict === 'correct'
+                            ? 'Correct ✓'
+                            : pVerdict === 'partial'
+                              ? 'Partial ~'
+                              : 'Wrong ✗'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {userAnswer && (
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-mono font-black uppercase text-slate-500 block">
+                          Your Answer
+                        </span>
+                        {isCodeStyle && !q.options ? (
+                          <pre className="p-3 rounded-xl bg-slate-900 text-emerald-300 font-mono text-[11px] overflow-x-auto max-h-40 whitespace-pre-wrap">
+                            <code>{userAnswer}</code>
+                          </pre>
+                        ) : (
+                          <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-800 whitespace-pre-wrap">
+                            {userAnswer}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(aiFeedback?.feedback || (rating === 'review' && q.correctAnswer)) && (
+                      <div className="p-2.5 rounded-xl bg-white/90 border border-slate-200 text-[11px] text-slate-700 space-y-1">
+                        {aiFeedback?.feedback && (
+                          <p>
+                            <strong className="text-indigo-700 font-mono uppercase text-[10px]">
+                              AI Feedback:{' '}
+                            </strong>
+                            {aiFeedback.feedback}
+                          </p>
+                        )}
+                        {aiFeedback?.whatWasMissing && (
+                          <p className="text-amber-800">
+                            <strong>To improve:</strong> {aiFeedback.whatWasMissing}
+                          </p>
+                        )}
+                        {!aiFeedback?.feedback && q.correctAnswer && (
+                          <p>
+                            <strong className="text-emerald-800 font-mono uppercase text-[10px]">
+                              Expected:{' '}
+                            </strong>
+                            {q.correctAnswer}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              });
+            })()}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
@@ -984,6 +1305,7 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
               {filteredItems.map(({ q, num }, idx) => {
                 const isCurrent = idx === safeIdx;
                 const rating = progress.ratings[q.id];
+                const qVerdict = progress.verdicts?.[q.id];
                 const isSub = progress.submitted[q.id];
                 return (
                   <button
@@ -991,13 +1313,15 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                     onClick={() => setCurrentIdx(idx)}
                     className={`w-7 h-7 rounded-lg text-[11px] font-mono font-bold transition-all cursor-pointer ${isCurrent
                         ? 'bg-blue-600 text-white shadow-xs scale-105'
-                        : rating === 'got_it'
+                        : rating === 'got_it' || qVerdict === 'correct'
                           ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
-                          : rating === 'review'
-                            ? 'bg-rose-100 text-rose-900 border border-rose-300'
-                            : isSub
-                              ? 'bg-blue-100 text-blue-800 border border-blue-200'
-                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200'
+                          : qVerdict === 'partial'
+                            ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                            : rating === 'review'
+                              ? 'bg-rose-100 text-rose-900 border border-rose-300'
+                              : isSub
+                                ? 'bg-blue-100 text-blue-800 border border-blue-200'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200'
                       }`}
                   >
                     {num}
@@ -1079,7 +1403,13 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                   userText.trim() !== CODING_STARTER_TEMPLATE.trim()
                   : userText.trim().length > 0;
 
-              const isAnswerCorrect = progress.ratings[currentQ.id] === 'got_it';
+              const isEvaluating = evaluatingQId === currentQ.id;
+              const aiResult = progress.aiFeedback?.[currentQ.id];
+              const qVerdict: PracticeVerdict =
+                progress.verdicts?.[currentQ.id] ||
+                (progress.ratings[currentQ.id] === 'got_it' ? 'correct' : 'incorrect');
+              const isAnswerCorrect = qVerdict === 'correct';
+              const isAnswerPartial = qVerdict === 'partial';
 
               return (
                 <div className="space-y-4">
@@ -1091,7 +1421,7 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                     </label>
                     <textarea
                       value={userText}
-                      disabled={isSubmitted}
+                      disabled={isSubmitted || isEvaluating}
                       onChange={(e) => handleDraftChange(currentQ.id, e.target.value)}
                       rows={currentQ.type === 'coding' ? 10 : currentQ.type === 'predict_output' ? 2 : 4}
                       placeholder={QUESTION_TYPE_META[currentQ.type].placeholder}
@@ -1099,7 +1429,7 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                       className={`w-full rounded-2xl border-2 p-4 text-xs sm:text-sm transition-all focus:outline-none ${currentQ.type === 'coding' || currentQ.type === 'predict_output' || currentQ.type === 'find_error'
                           ? 'font-mono bg-slate-950 text-emerald-300 border-slate-700 focus:border-emerald-500'
                           : 'font-sans bg-slate-50 text-slate-900 border-slate-200 focus:border-blue-500 focus:bg-white'
-                        } ${isSubmitted ? 'opacity-85' : ''}`}
+                        } ${isSubmitted || isEvaluating ? 'opacity-85' : ''}`}
                     />
                   </div>
 
@@ -1107,55 +1437,118 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                     <div className="flex flex-wrap items-center gap-3">
                       <button
                         type="button"
-                        disabled={!canSubmit}
+                        disabled={!canSubmit || isEvaluating}
                         onClick={() => handleSubmitAttempt(currentQ)}
                         className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-extrabold flex items-center gap-2 shadow-sm transition-all cursor-pointer"
                       >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>Submit Answer</span>
+                        {isEvaluating ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>AI Evaluating Answer...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Send className="w-3.5 h-3.5" />
+                            <span>Submit &amp; Evaluate with AI</span>
+                          </>
+                        )}
                       </button>
+                      <span className="text-[11px] font-mono text-slate-500">
+                        Accepts multiple valid explanations, examples &amp; C++ approaches
+                      </span>
                     </div>
                   ) : (
                     <div className="space-y-4">
-                      {/* Checked Verdict + Correct Answer + Explanation */}
+                      {/* AI Checked Verdict + Personalized Tutor Feedback + Reference Solution */}
                       <div
                         className={`p-5 rounded-2xl border-2 space-y-3 ${isAnswerCorrect
                             ? 'bg-emerald-50 border-emerald-400'
-                            : 'bg-rose-50/90 border-rose-300'
+                            : isAnswerPartial
+                              ? 'bg-amber-50 border-amber-400'
+                              : 'bg-rose-50/90 border-rose-300'
                           }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span
-                            className={`text-xs font-mono font-black uppercase tracking-wider flex items-center gap-2 ${isAnswerCorrect ? 'text-emerald-900' : 'text-rose-900'
+                            className={`text-xs font-mono font-black uppercase tracking-wider flex items-center gap-2 ${isAnswerCorrect
+                                ? 'text-emerald-900'
+                                : isAnswerPartial
+                                  ? 'text-amber-900'
+                                  : 'text-rose-900'
                               }`}
                           >
                             {isAnswerCorrect ? (
                               <>
                                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                                <span>Correct Answer! ✓</span>
+                                <span>Right Answer! ✓</span>
+                              </>
+                            ) : isAnswerPartial ? (
+                              <>
+                                <Sparkles className="w-4 h-4 text-amber-600" />
+                                <span>Partially Right ~ Refine Missing Parts</span>
                               </>
                             ) : (
                               <>
                                 <XCircle className="w-4 h-4 text-rose-600" />
-                                <span>Incorrect Answer ✗ — Review Correct Solution</span>
+                                <span>Wrong Answer ✗ — Review Feedback &amp; Solution</span>
                               </>
                             )}
                           </span>
 
-                          <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-black uppercase ${isAnswerCorrect
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-rose-600 text-white'
-                              }`}
-                          >
-                            {isAnswerCorrect ? 'Correct' : 'Wrong'}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            {aiResult && typeof aiResult.scorePct === 'number' && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-white/80 text-slate-800 border border-slate-300">
+                                {aiResult.scorePct}% Match
+                              </span>
+                            )}
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-black uppercase ${isAnswerCorrect
+                                  ? 'bg-emerald-600 text-white'
+                                  : isAnswerPartial
+                                    ? 'bg-amber-600 text-white'
+                                    : 'bg-rose-600 text-white'
+                                }`}
+                            >
+                              {isAnswerCorrect ? 'Right' : isAnswerPartial ? 'Partial' : 'Wrong'}
+                            </span>
+                          </div>
                         </div>
+
+                        {aiResult && (
+                          <div className="p-3.5 rounded-xl bg-white/95 border border-slate-200 space-y-2 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[10px] font-mono font-black uppercase text-indigo-700 flex items-center gap-1.5">
+                                <Sparkles className="w-3.5 h-3.5" />
+                                <span>
+                                  AI Practice Evaluation ({aiResult.evaluatedBy === 'offline_fallback' ? 'Local Heuristic' : aiResult.evaluatedBy})
+                                </span>
+                              </span>
+                              {aiResult.compilerStatus && (
+                                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                  g++ Check: {aiResult.compilerStatus}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-slate-800 font-medium leading-relaxed">
+                              {aiResult.feedback}
+                            </p>
+                            {aiResult.whatWasRight && (
+                              <p className="text-emerald-800 text-[11px] font-mono">
+                                <strong>What you got right:</strong> {aiResult.whatWasRight}
+                              </p>
+                            )}
+                            {aiResult.whatWasMissing && (
+                              <p className="text-amber-800 text-[11px] font-mono">
+                                <strong>Missing / To improve:</strong> {aiResult.whatWasMissing}
+                              </p>
+                            )}
+                          </div>
+                        )}
 
                         {currentQ.type === 'coding' && currentQ.codeSnippet && (
                           <div className="rounded-xl border border-slate-700 bg-slate-950 overflow-hidden">
                             <div className="px-3 py-1.5 bg-slate-900 border-b border-slate-800 text-[10px] font-mono font-bold text-slate-400 uppercase">
-                              Correct C++17 Solution
+                              Sample C++17 Solution
                             </div>
                             <pre className="p-4 font-mono text-xs text-emerald-300 overflow-x-auto leading-relaxed">
                               <code>{currentQ.codeSnippet}</code>
@@ -1169,8 +1562,8 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
                               {currentQ.type === 'coding'
                                 ? currentQ.codeSnippet
                                   ? 'Expected Output / Key Result'
-                                  : 'Correct C++17 Solution'
-                                : 'Correct Answer'}
+                                  : 'Sample C++17 Solution'
+                                : 'Sample Reference Answer'}
                             </span>
                             <pre className="font-mono text-xs font-bold text-emerald-950 whitespace-pre-wrap">
                               {currentQ.correctAnswer}
@@ -1180,7 +1573,7 @@ export const TopicPracticeTest: React.FC<TopicPracticeTestProps> = ({
 
                         <div className="space-y-1">
                           <span className="text-[10px] font-mono font-black uppercase text-slate-600 block">
-                            Explanation
+                            Reference Explanation
                           </span>
                           <p className="text-xs sm:text-sm font-sans text-slate-800 leading-relaxed font-medium whitespace-pre-line">
                             {currentQ.explanation}

@@ -24,7 +24,8 @@ import {
   NodeProgressSnapshot,
   PREREQ_RULES
 } from '../data/conceptMapGraph';
-import { MistakeVaultItem, OnboardingProfile, StudentDashboardData } from '../types';
+import { MistakeVaultItem, OnboardingProfile, PracticeQuestion, StudentDashboardData } from '../types';
+import { PracticeAiEvaluation, PracticeVerdict } from './userStorage';
 
 export interface CodingSubmissionRow {
   id: string;
@@ -363,6 +364,39 @@ export interface EvaluationHistoryEntry {
   submittedAnswers: Record<string, any>;
   agentReview: Record<string, any>;
   agentTrace: AgentTraceStepItem[];
+  createdAt: string;
+}
+
+export interface PracticeAttemptAnswerItem {
+  questionId: string;
+  questionNumber: number;
+  questionType: string;
+  questionPrompt: string;
+  userAnswer: string;
+  verdict: PracticeVerdict;
+  scorePct?: number;
+  feedback?: string;
+  whatWasRight?: string;
+  whatWasMissing?: string;
+  referenceAnswer?: string;
+  evaluatedBy?: string;
+  compilerStatus?: string | null;
+}
+
+export interface PracticeHistoryEntry {
+  id: string;
+  topicId: string;
+  topicName: string;
+  attemptNumber: number;
+  attemptedCount: number;
+  notAttemptedCount: number;
+  correctCount: number;
+  partialCount: number;
+  wrongCount: number;
+  totalQuestions: number;
+  scorePercentage: number;
+  attemptedItems: PracticeAttemptAnswerItem[];
+  finishedAt: string;
   createdAt: string;
 }
 
@@ -2137,5 +2171,221 @@ export const flagEvaluationDispute = async (
     return !error;
   } catch {
     return false;
+  }
+};
+
+const normalizePracticeVerdict = (raw?: string, scorePct?: number): PracticeVerdict => {
+  const v = (raw || '').trim().toLowerCase();
+  if (v === 'correct' || v === 'right' || v === 'got_it') return 'correct';
+  if (v === 'partial' || v === 'partially_right' || v === 'partially right') return 'partial';
+  if (v === 'incorrect' || v === 'wrong' || v === 'review') return 'incorrect';
+  if (typeof scorePct === 'number') {
+    if (scorePct >= 85) return 'correct';
+    if (scorePct >= 40) return 'partial';
+  }
+  return 'incorrect';
+};
+
+export const evaluatePracticeAnswerWithAI = async (params: {
+  topicId: string;
+  topicTitle: string;
+  question: PracticeQuestion;
+  userAnswer: string;
+  fallbackEvaluate: () => PracticeAiEvaluation;
+}): Promise<PracticeAiEvaluation> => {
+  const trimmed = (params.userAnswer || '').trim();
+  if (!trimmed) {
+    return {
+      verdict: 'incorrect',
+      scorePct: 0,
+      feedback: 'No answer entered yet. Write your reasoning or C++ code and submit again.',
+      whatWasRight: '',
+      whatWasMissing: 'Empty answer',
+      evaluatedBy: 'validation',
+      compilerStatus: null
+    };
+  }
+
+  const reqPayload = {
+    topicId: params.topicId,
+    topicTitle: params.topicTitle,
+    questionType: params.question.type,
+    questionPrompt: params.question.question,
+    codeSnippet: params.question.codeSnippet || '',
+    referenceAnswer:
+      params.question.type === 'coding' && params.question.codeSnippet
+        ? `${params.question.codeSnippet}\n${params.question.correctAnswer || ''}`
+        : params.question.correctAnswer || '',
+    explanation: params.question.explanation || '',
+    userAnswer: trimmed
+  };
+
+  // 1. Try production Supabase Edge Function `evaluate-practice`
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session) {
+        const { data, error } = await supabase.functions.invoke('evaluate-practice', {
+          body: reqPayload
+        });
+        if (!error && data?.available && data?.evaluation) {
+          const ev = data.evaluation;
+          const scorePct =
+            typeof ev.scorePct === 'number'
+              ? Math.max(0, Math.min(100, Math.round(ev.scorePct)))
+              : ev.verdict === 'correct'
+                ? 100
+                : ev.verdict === 'partial'
+                  ? 60
+                  : 0;
+          return {
+            verdict: normalizePracticeVerdict(ev.verdict, scorePct),
+            scorePct,
+            feedback: String(ev.feedback || '').trim() || 'Evaluated by AI Tutor.',
+            whatWasRight: String(ev.whatWasRight || '').trim(),
+            whatWasMissing: String(ev.whatWasMissing || '').trim(),
+            evaluatedBy: String(data.modelUsed || 'edge_ai'),
+            compilerStatus: data.compilerStatus || null
+          };
+        }
+      }
+    } catch {
+      // Fall through cleanly to local Vite endpoint or heuristic fallback
+    }
+  }
+
+  // 2. Try Local Dev Practice AI Endpoint (/api/agent/practice-evaluate)
+  try {
+    const resp = await fetch('/api/agent/practice-evaluate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(reqPayload)
+    });
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data?.available && data?.evaluation) {
+        const ev = data.evaluation;
+        const scorePct =
+          typeof ev.scorePct === 'number'
+            ? Math.max(0, Math.min(100, Math.round(ev.scorePct)))
+            : ev.verdict === 'correct'
+              ? 100
+              : ev.verdict === 'partial'
+                ? 60
+                : 0;
+        return {
+          verdict: normalizePracticeVerdict(ev.verdict, scorePct),
+          scorePct,
+          feedback: String(ev.feedback || '').trim() || 'Evaluated by AI Tutor.',
+          whatWasRight: String(ev.whatWasRight || '').trim(),
+          whatWasMissing: String(ev.whatWasMissing || '').trim(),
+          evaluatedBy: String(data.modelUsed || 'gemini'),
+          compilerStatus: data.compilerStatus || null
+        };
+      }
+    }
+  } catch {
+    // Fall through cleanly to offline fallback
+  }
+
+  return params.fallbackEvaluate();
+};
+
+/**
+ * Persist a completed Practice Test attempt (with ONLY attempted questions & user answers)
+ * into the dedicated `practice_attempts` Supabase table so `profiles` stays lightweight.
+ */
+export const savePracticeAttemptToDb = async (params: {
+  topicId: string;
+  topicName: string;
+  attemptNumber: number;
+  attemptedCount: number;
+  notAttemptedCount: number;
+  correctCount: number;
+  partialCount: number;
+  wrongCount: number;
+  totalQuestions: number;
+  scorePercentage: number;
+  attemptedItems: PracticeAttemptAnswerItem[];
+  finishedAt: string;
+}): Promise<string | null> => {
+  if (!isSupabaseConfigured || !supabase) return null;
+  try {
+    const {
+      data: { user }
+    } = await supabase.auth.getUser();
+    if (!user) return null;
+
+    const { data: inserted, error } = await supabase
+      .from('practice_attempts')
+      .insert({
+        user_id: user.id,
+        topic_id: params.topicId.toUpperCase(),
+        topic_name: params.topicName,
+        attempt_number: params.attemptNumber,
+        attempted_count: params.attemptedCount,
+        not_attempted_count: params.notAttemptedCount,
+        correct_count: params.correctCount,
+        partial_count: params.partialCount,
+        wrong_count: params.wrongCount,
+        total_questions: params.totalQuestions,
+        score_percentage: params.scorePercentage,
+        attempted_items: params.attemptedItems,
+        finished_at: params.finishedAt
+      })
+      .select('id')
+      .single();
+
+    if (error) {
+      return null;
+    }
+    return inserted?.id || null;
+  } catch {
+    return null;
+  }
+};
+
+export const fetchPracticeAttemptHistory = async (
+  topicId?: string
+): Promise<PracticeHistoryEntry[]> => {
+  if (!isSupabaseConfigured || !supabase) return [];
+  try {
+    const {
+      data: { user }
+    } = await supabase.auth.getUser();
+    if (!user) return [];
+
+    let query = supabase
+      .from('practice_attempts')
+      .select(
+        'id, topic_id, topic_name, attempt_number, attempted_count, not_attempted_count, correct_count, partial_count, wrong_count, total_questions, score_percentage, attempted_items, finished_at, created_at'
+      )
+      .eq('user_id', user.id)
+      .order('finished_at', { ascending: false })
+      .limit(50);
+
+    if (topicId) query = query.eq('topic_id', topicId.toUpperCase());
+
+    const { data, error } = await query;
+    if (error || !Array.isArray(data)) return [];
+
+    return data.map((row: any) => ({
+      id: row.id,
+      topicId: row.topic_id,
+      topicName: row.topic_name,
+      attemptNumber: Number(row.attempt_number ?? 1),
+      attemptedCount: Number(row.attempted_count ?? 0),
+      notAttemptedCount: Number(row.not_attempted_count ?? 0),
+      correctCount: Number(row.correct_count ?? 0),
+      partialCount: Number(row.partial_count ?? 0),
+      wrongCount: Number(row.wrong_count ?? 0),
+      totalQuestions: Number(row.total_questions ?? 0),
+      scorePercentage: Number(row.score_percentage ?? 0),
+      attemptedItems: Array.isArray(row.attempted_items) ? row.attempted_items : [],
+      finishedAt: row.finished_at || row.created_at,
+      createdAt: row.created_at
+    }));
+  } catch {
+    return [];
   }
 };

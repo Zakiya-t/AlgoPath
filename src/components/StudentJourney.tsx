@@ -15,117 +15,117 @@ export const StudentJourney: React.FC = () => {
   const journeySteps = [
     {
       step: 1,
-      title: 'Discover your level',
-      tagline: 'Initial knowledge assessment',
+      title: 'Discover your starting level',
+      tagline: 'Baseline calibration',
       icon: Compass,
       description:
-        'Begin with a baseline assessment. We evaluate actual programming fundamentals, logical reasoning, and C++ memory knowledge instead of relying only on self-reported confidence.',
+        'Start with a short calibration check across C++ fundamentals and Linear DSA. TraceON learns where you stand so you begin at the right level instead of guessing.',
       accent: 'emerald',
       preview: {
-        badge: 'Diagnostic Probe',
-        headline: 'Objective Knowledge Discovery',
+        badge: 'Phase 01 • Calibration',
+        headline: 'Guided Entry Into Your Learning Path',
         details: [
-          'Evaluates C++ pointer mechanics & array indexing',
-          'Tests Big-O space and time instinct without tricky syntax gotchas',
-          'Uncovers where you truly stand before showing a single tutorial'
+          'Assesses real C++ memory, pointer, and complexity understanding',
+          'Highlights which foundational topics are solid and where to focus first',
+          'Sets your personalized Recommended Next step from day one'
         ],
-        visualNote: 'Result: Calibrated placement (e.g. Skip Array Basics -> Focus on Pointer Reversals)'
+        visualNote: 'Outcome: A clear starting roadmap tailored to your current level'
       }
     },
     {
       step: 2,
-      title: 'Identify knowledge gaps',
-      tagline: 'Misconception-aware diagnosis',
-      icon: Search,
+      title: 'Follow a structured concept path',
+      tagline: 'Prerequisites & notes',
+      icon: BookOpen,
       description:
-        'Our diagnostic system looks for patterns in answers, reasoning, and coding mistakes. It clearly categorizes what you know, partially understand, and do not understand.',
+        'Progress through Linear Data Structures in logical dependency order — from Foundations and Arrays to Linked Lists, Stacks, and Queues — with clear interactive notes.',
       accent: 'cyan',
       preview: {
-        badge: 'Gap Analysis Engine',
-        headline: 'Understands WHY You Made the Mistake',
+        badge: 'Phase 02 • Structured Learning',
+        headline: 'Concept Map & Interactive Study Notes',
         details: [
-          'Detects if you confused pointer dereferencing with value copying',
-          'Identifies off-by-one errors and memory leak vulnerabilities in C++',
-          'Maps knowledge dependencies to spot missing prerequisites'
+          'Visual prerequisite map shows how each topic unlocks the next',
+          'Concise C++ explanations with clear code examples and takeaways',
+          'Bookmark important notes and save tricky questions to your personal space'
         ],
-        visualNote: 'Pattern detected: "Understands LIFO stack concepts, but struggles with dynamic heap resizing"'
+        visualNote: 'Outcome: Build strong foundations before advancing to harder pointer patterns'
       }
     },
     {
       step: 3,
-      title: 'Learn your way',
-      tagline: 'Personalized learning direction',
-      icon: BookOpen,
+      title: 'Practice with intelligent feedback',
+      tagline: 'AI-assisted drills',
+      icon: Search,
       description:
-        'Get targeted explanations, interactive visualizations, code tracing, and hand-picked video recommendations tailored exclusively to the concepts you need.',
+        'Strengthen each topic with conceptual, output-prediction, debugging, and coding drills that evaluate your reasoning — recognizing valid alternatives and partial understanding.',
       accent: 'teal',
       preview: {
-        badge: 'Multi-Modal Learning',
-        headline: 'Visual Explanations & Curated Videos',
+        badge: 'Phase 03 • Smart Practice',
+        headline: 'Understands What You Got Right — And What Was Missing',
         details: [
-          'Observe pointers move across contiguous memory blocks in 3D',
-          'Interactive C++ code stepping with variable watch windows',
-          'Relevant high-yield video recommendations directly matched to your weak topics'
+          'Evaluates your written C++ logic and accepts valid alternative solutions',
+          'Shows clear Attempted, Correct, Partial, Wrong, and Skipped feedback',
+          'Saves your practice attempt history so you can track improvement over time'
         ],
-        visualNote: 'No generic 50-hour playlist: only the exact 5-minute explanations you need'
+        visualNote: 'Outcome: Immediate clarity on partially right vs incorrect reasoning'
       }
     },
     {
       step: 4,
-      title: 'Practice intelligently',
-      tagline: 'Adaptive C++ problem solving',
+      title: 'Solve hands-on in the C++ Lab',
+      tagline: 'Live compiler & Big-O',
       icon: Target,
       description:
-        'Solve C++ questions carefully selected around your current ability and areas for improvement. If you stumble, DoubtTrace explains the underlying misconception and guides you forward.',
+        'Apply what you learned inside an interactive C++ coding workspace. Test against sample and custom inputs, submit solutions, and review time and space complexity.',
       accent: 'emerald',
       preview: {
-        badge: 'Adaptive Problem Selection',
-        headline: 'Questions Tuned to Your Frontier',
+        badge: 'Phase 04 • Coding Workspace',
+        headline: 'Real C++ Execution & Memory Insight',
         details: [
-          'Problems adapt in difficulty as you demonstrate competence',
-          'Intelligent mistake analyzer explains the underlying flaw, not just "Wrong Answer"',
-          'Hands-on C++ coding with instant test execution and memory sanity checks'
+          'Run your code interactively with custom test cases before submitting',
+          'Get verified test results along with time and space complexity feedback',
+          'Explore step-by-step memory & pointer execution with TraceON Pro'
         ],
-        visualNote: 'Targeting your weak spots: 3 tailored problems on Linked List pointer reversal'
+        visualNote: 'Outcome: Turn conceptual clarity into clean, efficient C++ code'
       }
     },
     {
       step: 5,
-      title: 'Measure your growth',
-      tagline: 'Mastery verification & retention tracking',
+      title: 'Verify mastery & close gaps',
+      tagline: 'Evaluations & Mistake Vault',
       icon: TrendingUp,
       description:
-        'Reassess with fresh questions &mdash; never simply repeating the same ones. Track conceptual mastery, hints required, and long-term retention over time.',
+        'Take adaptive graded evaluations that generate fresh coding and theory questions tailored to your progress. Every missed gap is saved to your Mistake Vault for targeted revision.',
       accent: 'cyan',
       preview: {
-        badge: 'Retention & Spaced Verification',
-        headline: 'True Mastery That Sticks',
+        badge: 'Phase 05 • Mastery Verification',
+        headline: 'Fresh Assessments That Prove Retention',
         details: [
-          'Re-tests previously weak concepts after a delay to verify retention',
-          'Dynamic skill radar updates continuously as you improve',
-          'Permanent learning profile showing your trajectory from Foundations to Mastery'
+          'Dynamically generated assessments combine coding skills with conceptual reasoning',
+          'Passing unlocks downstream modules and updates your Skill Radar & streaks',
+          'Wrong answers and bugs are logged into Mistake Vault with direct study links'
         ],
-        visualNote: 'Mastery verified: Linked List Pointer Reversal &bull; Retained after 7-day spaced check'
+        visualNote: 'Outcome: Verified mastery with zero guesswork on what to revise next'
       }
     }
   ];
 
   return (
-    <section id="journey" className="py-16 md:py-24 relative">
-      <div className="max-w-7xl mx-auto space-y-14">
+    <section id="journey" className="py-12 md:py-16 relative">
+      <div className="max-w-7xl mx-auto space-y-12">
 
         {/* Section Header */}
-        <div className="text-center max-w-3xl mx-auto space-y-4">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold uppercase tracking-wider shadow-xs">
+        <div className="text-center max-w-3xl mx-auto space-y-3.5">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold uppercase tracking-wider shadow-xs">
             <Compass className="w-3.5 h-3.5 text-emerald-600" />
-            <span>The Student's Learning Journey</span>
+            <span>The Student&apos;s Learning Journey</span>
           </div>
 
           <h2 className="text-3xl sm:text-5xl font-extrabold text-slate-900 tracking-tight">
-            How a Student Masters DSA on <span className="text-emerald-600">TraceON</span>
+            How TraceON Guides You to <span className="text-emerald-600">Mastery</span>
           </h2>
-          <p className="text-base text-slate-600">
-            The platform behaves like a personal teacher who understands the student, not a website that gives everyone the same static content.
+          <p className="text-sm sm:text-base text-slate-600">
+            Instead of dropping you into a static checklist, TraceON works like a personal mentor that diagnoses your level, guides your learning, and adapts as you grow.
           </p>
         </div>
 

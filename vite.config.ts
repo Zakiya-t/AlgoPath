@@ -94,11 +94,12 @@ async function postGeminiWithFallback(preferredModel: string, rawKey: string, re
     new Set([
       ...(cachedWorkingGeminiModel ? [cachedWorkingGeminiModel] : []),
       ...(preferredModel ? [preferredModel] : []),
-      'gemini-3.5-flash-lite',
-      'gemini-3.8-flash',
-      'gemini-4-hydrogen',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
       'gemini-flash-latest',
-      'gemini-2.5-flash'
+      'gemini-2.0-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash'
     ])
   );
 
@@ -129,30 +130,42 @@ async function postGeminiWithFallback(preferredModel: string, rawKey: string, re
       });
     }
 
-    let modelNotFound = false;
+    let shouldDiscoverMore = false;
     for (const att of endpoints) {
-      const resp = await fetch(att.url, {
-        method: 'POST',
-        headers: att.headers,
-        body: JSON.stringify(baseBody)
-      });
-      if (resp.ok) {
-        cachedWorkingGeminiModel = model;
-        return { ok: true as const, modelUsed: model, json: await resp.json() };
-      }
-      lastStatus = resp.status;
-      const bodyText = await resp.text().catch(() => '');
-      errSummaries.push(`${att.label} -> ${resp.status}: ${bodyText.slice(0, 130)}`);
-      if (resp.status === 404) {
-        modelNotFound = true;
-      }
-      if (![400, 401, 403, 404].includes(resp.status)) {
-        return { ok: false as const, status: lastStatus, errText: errSummaries.join(' | ') };
+      try {
+        const resp = await fetch(att.url, {
+          method: 'POST',
+          headers: att.headers,
+          body: JSON.stringify(baseBody)
+        });
+        if (resp.ok) {
+          cachedWorkingGeminiModel = model;
+          return { ok: true as const, modelUsed: model, json: await resp.json() };
+        }
+        lastStatus = resp.status;
+        const bodyText = await resp.text().catch(() => '');
+        errSummaries.push(`${att.label} -> ${resp.status}: ${bodyText.slice(0, 130)}`);
+
+        if (cachedWorkingGeminiModel === model) {
+          cachedWorkingGeminiModel = null;
+        }
+        // On transient overload / rate-limit (429, 500, 502, 503, 504), skip remaining endpoints for this model and try next model immediately
+        if ([429, 500, 502, 503, 504].includes(resp.status)) {
+          shouldDiscoverMore = true;
+          break;
+        }
+        if (resp.status === 404) {
+          shouldDiscoverMore = true;
+        }
+      } catch (netErr: any) {
+        errSummaries.push(`${att.label} -> net_err: ${String(netErr?.message || netErr).slice(0, 80)}`);
+        shouldDiscoverMore = true;
+        break;
       }
     }
 
-    // If hardcoded candidates 404'd, dynamically discover live models enabled on this API key
-    if (modelNotFound && !discoveredOnce && mIdx === baseCandidates.length - 1) {
+    // If hardcoded candidates 404'd or were overloaded (503/429), discover other live models on this key
+    if (shouldDiscoverMore && !discoveredOnce && mIdx === baseCandidates.length - 1) {
       discoveredOnce = true;
       const liveModels = await discoverLiveGeminiModels(key);
       for (const lm of liveModels) {
@@ -674,6 +687,172 @@ Return strictly JSON:
               return;
             }
             res.end(JSON.stringify({ available: true, modelUsed: callRes.modelUsed, review: JSON.parse(txt) }));
+          } catch {
+            res.end(JSON.stringify({ available: false }));
+          }
+        });
+      });
+
+      // 4. Local Dev Practice Answer AI Evaluator: /api/agent/practice-evaluate
+      server.middlewares.use('/api/agent/practice-evaluate', (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'Method Not Allowed' }));
+          return;
+        }
+        let body = '';
+        req.on('data', (chunk) => { body += chunk; });
+        req.on('end', async () => {
+          res.setHeader('Content-Type', 'application/json');
+          const apiKey = (serverEnv.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim();
+          try {
+            const payload = JSON.parse(body || '{}');
+            const {
+              topicId = '',
+              topicTitle = '',
+              questionType = 'conceptual',
+              questionPrompt = '',
+              codeSnippet = '',
+              referenceAnswer = '',
+              explanation = '',
+              userAnswer = ''
+            } = payload || {};
+
+            let compilerStatus: string | null = null;
+            let compilerStdout = '';
+            let compilerError = '';
+
+            if (
+              questionType === 'coding' &&
+              typeof userAnswer === 'string' &&
+              /\bmain\s*\(/.test(userAnswer)
+            ) {
+              const unsafe =
+                /\bsystem\s*\(|\bpopen\s*\(|\bfork\s*\(|<\s*filesystem\s*>/.test(userAnswer);
+              if (unsafe) {
+                compilerStatus = 'blocked_unsafe';
+                compilerError = 'Unsafe system calls are disabled.';
+              } else {
+                const tmpId = `prac_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                const src = path.join(os.tmpdir(), `${tmpId}.cpp`);
+                const exe = path.join(os.tmpdir(), `${tmpId}.exe`);
+                fs.writeFileSync(src, userAnswer, 'utf-8');
+                const comp = spawnSync('g++', ['-std=c++17', '-O2', src, '-o', exe], {
+                  timeout: 8000,
+                  encoding: 'utf-8'
+                });
+                try { fs.unlinkSync(src); } catch (_) {}
+                if (comp.status !== 0 || comp.error) {
+                  compilerStatus = 'compilation_error';
+                  compilerError = String(comp.stderr || comp.error?.message || 'Compilation error').slice(0, 500);
+                  try { fs.unlinkSync(exe); } catch (_) {}
+                } else {
+                  const run = spawnSync(exe, [], {
+                    input: '5\n1 2 3 4 5\n',
+                    timeout: 2500,
+                    encoding: 'utf-8'
+                  });
+                  try { fs.unlinkSync(exe); } catch (_) {}
+                  if (run.status === 0) {
+                    compilerStatus = 'compiled_and_ran';
+                    compilerStdout = normalizeOutput(run.stdout).slice(0, 300);
+                  } else {
+                    compilerStatus = 'runtime_error';
+                    compilerError = formatRuntimeError(run.status, run.stderr).slice(0, 300);
+                  }
+                }
+              }
+            }
+
+            if (!apiKey) {
+              res.end(
+                JSON.stringify({
+                  available: false,
+                  compilerStatus,
+                  compilerStdout,
+                  compilerError
+                })
+              );
+              return;
+            }
+
+            const preferredModel = (serverEnv.GEMINI_MODEL || process.env.GEMINI_MODEL || '').trim();
+            const sysPrompt = `You are an experienced C++ & DSA Practice Tutor evaluating a student's practice answer.
+IMPORTANT FAIR GRADING RULES:
+1. Multiple different valid answers exist! Accept alternative phrasings, other valid real-world examples, different variable names, vector vs array if valid, for vs range-for, cout vs printf, etc. Do NOT require word-for-word matching to the reference answer.
+2. Classify the answer into ONE of three verdicts:
+   - "correct" (scorePct 85-100): Fully accurate and answers all parts of the prompt cleanly (even via an alternative valid approach/example).
+   - "partial" (scorePct 40-80): Partially right — e.g. gets the core concept right but misses a requested example or nuance, identifies the bug without showing the fix, writes working logic with a minor syntax/edge-case gap, or answers only 1 of multiple parts.
+   - "incorrect" (scorePct 0-35): Conceptually wrong, contradictory, wrong predicted output, or fundamentally broken C++ code.
+3. For coding questions, respect the real g++ compilerCheck if provided (a compilation_error cannot be "correct" unless it is a tiny missing semicolon/typo while logic is clear -> then mark "partial").
+Return STRICT valid JSON only:
+{"verdict":"correct|partial|incorrect","scorePct":0,"feedback":"1-3 concise tutor sentences tailored to the student's exact submission","whatWasRight":"brief phrase or empty string","whatWasMissing":"brief phrase or empty string"}`;
+
+            const callRes = await postGeminiWithFallback(preferredModel, apiKey, {
+              systemInstruction: { parts: [{ text: sysPrompt }] },
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        topicId,
+                        topicTitle,
+                        questionType,
+                        questionPrompt,
+                        codeSnippet: codeSnippet || null,
+                        referenceAnswer,
+                        referenceExplanation: explanation,
+                        studentAnswer: String(userAnswer || '').slice(0, 4000),
+                        ...(compilerStatus
+                          ? {
+                              compilerCheck: {
+                                status: compilerStatus,
+                                stdoutSample: compilerStdout,
+                                error: compilerError
+                              }
+                            }
+                          : {})
+                      })
+                    }
+                  ]
+                }
+              ],
+              generationConfig: {
+                responseMimeType: 'application/json',
+                temperature: 0.2,
+                maxOutputTokens: 700
+              }
+            });
+
+            if (!callRes.ok) {
+              res.end(
+                JSON.stringify({
+                  available: false,
+                  compilerStatus,
+                  compilerStdout,
+                  compilerError
+                })
+              );
+              return;
+            }
+
+            const rawTxt = extractGeminiJsonText(callRes.json);
+            if (!rawTxt) {
+              res.end(JSON.stringify({ available: false, compilerStatus }));
+              return;
+            }
+            const parsed = JSON.parse(rawTxt);
+            res.end(
+              JSON.stringify({
+                available: true,
+                modelUsed: callRes.modelUsed,
+                compilerStatus,
+                compilerStdout,
+                compilerError,
+                evaluation: parsed
+              })
+            );
           } catch {
             res.end(JSON.stringify({ available: false }));
           }

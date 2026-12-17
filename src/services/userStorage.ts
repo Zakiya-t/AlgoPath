@@ -3,10 +3,23 @@
 // Hydrated directly from Supabase `profiles` on sign-in / refresh.
 // =========================================================================
 
+export type PracticeVerdict = 'correct' | 'partial' | 'incorrect';
+
+export interface PracticeAiEvaluation {
+  verdict: PracticeVerdict;
+  scorePct: number;
+  feedback: string;
+  whatWasRight?: string;
+  whatWasMissing?: string;
+  evaluatedBy: string;
+  compilerStatus?: string | null;
+}
+
 export interface PracticeAttemptRecord {
   attemptNumber: number;
   attemptedCount: number;
   correctCount: number;
+  partialCount?: number;
   wrongCount: number;
   totalQuestions: number;
   scorePct: number;
@@ -17,9 +30,14 @@ export interface ScopedPracticeEntry {
   submitted: Record<string, boolean>;
   answers: Record<string, string>;
   ratings: Record<string, 'got_it' | 'review'>;
+  verdicts?: Record<string, PracticeVerdict>;
+  aiFeedback?: Record<string, PracticeAiEvaluation>;
   attempts?: number;
   publishedSubmitted?: Record<string, boolean>;
+  publishedAnswers?: Record<string, string>;
   publishedRatings?: Record<string, 'got_it' | 'review'>;
+  publishedVerdicts?: Record<string, PracticeVerdict>;
+  publishedAiFeedback?: Record<string, PracticeAiEvaluation>;
   lastAttemptedCount?: number;
   lastCorrectCount?: number;
   lastWrongCount?: number;

@@ -14,10 +14,24 @@ import {
   Lightbulb,
   FileText,
   RotateCcw,
-  X
+  X,
+  Award,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  History,
+  Loader2,
+  RefreshCw,
+  Sparkles
 } from 'lucide-react';
 import { PersonalNote, MistakeVaultItem, SavedQuestionItem, NavigationTab } from '../types';
 import { LEARNING_NOTES } from '../data/learningNotes';
+import {
+  EvaluationHistoryEntry,
+  fetchEvaluationAttemptHistory,
+  fetchPracticeAttemptHistory,
+  PracticeHistoryEntry
+} from '../services/questionBankService';
 
 interface MySpaceViewProps {
   onNavigateToNote: (noteId: string) => void;
@@ -46,10 +60,19 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
   onToggleBookmarkNote,
   onSaveMySpace
 }) => {
-  const [activeTab, setActiveTab] = useState<'notes' | 'mistakes' | 'saved' | 'bookmarks'>('notes');
+  const [activeTab, setActiveTab] = useState<'notes' | 'mistakes' | 'saved' | 'bookmarks' | 'attempts'>('notes');
   const [notes, setNotes] = useState<PersonalNote[]>([]);
   const [mistakes, setMistakes] = useState<MistakeVaultItem[]>([]);
   const [savedQuestions, setSavedQuestions] = useState<SavedQuestionItem[]>([]);
+
+  // Practice & Graded Evaluation Attempt Archives (on-demand from dedicated Supabase tables)
+  const [attemptCategory, setAttemptCategory] = useState<'practice' | 'evaluation'>('practice');
+  const [attemptTopicFilter, setAttemptTopicFilter] = useState<string>('all');
+  const [practiceHistory, setPracticeHistory] = useState<PracticeHistoryEntry[]>([]);
+  const [evaluationHistory, setEvaluationHistory] = useState<EvaluationHistoryEntry[]>([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(false);
+  const [expandedPracticeIds, setExpandedPracticeIds] = useState<Record<string, boolean>>({});
+  const [expandedEvalIds, setExpandedEvalIds] = useState<Record<string, boolean>>({});
 
   // Search & Filter
   const [searchQuery, setSearchQuery] = useState('');
@@ -75,6 +98,30 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
     setMistakes(Array.isArray(initialMistakes) ? initialMistakes : []);
     setSavedQuestions(Array.isArray(initialSavedQuestions) ? initialSavedQuestions : []);
   }, [initialNotes, initialMistakes, initialSavedQuestions]);
+
+  const loadAttemptArchives = async () => {
+    setIsLoadingHistory(true);
+    try {
+      const [pracRows, evalRows] = await Promise.all([
+        fetchPracticeAttemptHistory(),
+        fetchEvaluationAttemptHistory()
+      ]);
+      setPracticeHistory(pracRows);
+      setEvaluationHistory(evalRows);
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadAttemptArchives();
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'attempts') {
+      void loadAttemptArchives();
+    }
+  }, [activeTab]);
 
   const savedLearningNotes = LEARNING_NOTES.filter((n) => bookmarkedNoteIds.includes(n.id));
 
@@ -358,6 +405,25 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
           >
             <Bookmark className="w-4 h-4" />
             <span>Saved Lessons ({savedLearningNotes.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('attempts')}
+            className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 shadow-xs ${
+              activeTab === 'attempts'
+                ? 'bg-indigo-600 text-white shadow-indigo-500/20'
+                : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+            }`}
+          >
+            <History className="w-4 h-4" />
+            <span>Attempt History</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                activeTab === 'attempts' ? 'bg-indigo-700 text-white' : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {practiceHistory.length + evaluationHistory.length}
+            </span>
           </button>
 
         </div>
@@ -1066,6 +1132,543 @@ export const MySpaceView: React.FC<MySpaceViewProps> = ({
             </div>
           </div>
 
+        </div>
+      )}
+
+      {/* =====================================================================
+          SUB-HUB 5: ATTEMPT HISTORY (PRACTICE TESTS & GRADED EVALUATIONS)
+          ===================================================================== */}
+      {activeTab === 'attempts' && (
+        <div className="space-y-6">
+          {/* Controls: Practice vs Graded Eval Switch + Module Filter + Refresh */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-4 rounded-2xl border-2 border-indigo-200/80 shadow-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAttemptCategory('practice')}
+                className={`px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-2 ${
+                  attemptCategory === 'practice'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Practice Tests ({practiceHistory.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAttemptCategory('evaluation')}
+                className={`px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-2 ${
+                  attemptCategory === 'evaluation'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200'
+                }`}
+              >
+                <Award className="w-3.5 h-3.5" />
+                <span>Graded Evaluations ({evaluationHistory.length})</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-mono font-bold text-slate-500 uppercase tracking-wider">
+                Topic:
+              </span>
+              <select
+                value={attemptTopicFilter}
+                onChange={(e) => setAttemptTopicFilter(e.target.value)}
+                className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="all">All Topics</option>
+                {LEARNING_NOTES.map((ln) => (
+                  <option key={ln.id} value={ln.id}>
+                    {ln.id}: {ln.title}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => void loadAttemptArchives()}
+                disabled={isLoadingHistory}
+                className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isLoadingHistory ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          {/* PRACTICE TEST ARCHIVE */}
+          {attemptCategory === 'practice' && (() => {
+            const visiblePractice = practiceHistory.filter(
+              (p) => attemptTopicFilter === 'all' || p.topicId === attemptTopicFilter
+            );
+
+            if (isLoadingHistory && practiceHistory.length === 0) {
+              return (
+                <div className="bg-white p-10 rounded-3xl border border-slate-200 text-center text-xs font-mono text-slate-500 flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                  <span>Loading your saved Practice Test attempts...</span>
+                </div>
+              );
+            }
+
+            if (visiblePractice.length === 0) {
+              return (
+                <div className="bg-white p-12 rounded-3xl border-2 border-dashed border-slate-300 text-center space-y-3">
+                  <History className="w-12 h-12 text-slate-400 mx-auto" />
+                  <h3 className="text-lg font-black text-slate-900">No Practice Attempt Summaries Saved Yet</h3>
+                  <p className="text-xs text-slate-600 max-w-md mx-auto">
+                    Complete a topic Practice Test and click &ldquo;Finish Practice Test&rdquo; — Attempt #1, #2, #3 summaries along with your submitted answers and AI feedback will appear here.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onStartEvaluation(attemptTopicFilter === 'all' ? 'F01' : attemptTopicFilter)}
+                    className="neon-btn-primary px-5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <span>Open Practice / Evaluation</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            }
+
+            return (
+              <div className="space-y-4">
+                {visiblePractice.map((entry) => {
+                  const isOpen = Boolean(expandedPracticeIds[entry.id]);
+                  const notAttempted = Math.max(
+                    0,
+                    entry.notAttemptedCount ?? (entry.totalQuestions - entry.attemptedCount)
+                  );
+                  return (
+                    <div
+                      key={entry.id}
+                      className="bg-white rounded-3xl border-2 border-slate-200 shadow-sm overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedPracticeIds((prev) => ({
+                            ...prev,
+                            [entry.id]: !prev[entry.id]
+                          }))
+                        }
+                        className="w-full p-5 sm:p-6 text-left hover:bg-slate-50/80 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer"
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-mono font-black uppercase text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-md border border-blue-200">
+                              {entry.topicId} Practice Summary
+                            </span>
+                            <span className="text-xs font-mono font-black px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                              Attempt #{entry.attemptNumber} Completed
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-500">
+                              {new Date(entry.finishedAt).toLocaleString()}
+                            </span>
+                          </div>
+                          <h4 className="text-sm sm:text-base font-black text-slate-900 truncate">
+                            {entry.topicName}
+                          </h4>
+                          <p className="text-xs text-slate-600 font-medium">
+                            Attempted: <strong className="text-blue-700">{entry.attemptedCount}/{entry.totalQuestions}</strong>
+                            {' '}&bull; Not Attempted: <strong className="text-slate-700">{notAttempted}</strong>
+                            {' '}&bull; Correct: <strong className="text-emerald-700">{entry.correctCount}</strong>
+                            {entry.partialCount > 0 && (
+                              <>
+                                {' '}&bull; Partial: <strong className="text-amber-600">{entry.partialCount}</strong>
+                              </>
+                            )}
+                            {' '}&bull; Wrong: <strong className="text-rose-600">{entry.wrongCount}</strong>
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-3 flex-shrink-0">
+                          <span className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-mono font-black text-emerald-800">
+                            {entry.scorePercentage}%
+                          </span>
+                          <span className="p-2 rounded-xl bg-slate-100 text-slate-600">
+                            {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                          </span>
+                        </div>
+                      </button>
+
+                      {isOpen && (
+                        <div className="px-5 sm:px-6 pb-6 pt-2 border-t border-slate-100 space-y-3 bg-slate-50/40">
+                          {entry.attemptedItems.length === 0 ? (
+                            <p className="text-xs text-slate-500 py-3 font-medium">
+                              No questions were attempted in this run ({notAttempted} not attempted).
+                            </p>
+                          ) : (
+                            entry.attemptedItems.map((item, idx) => (
+                              <div
+                                key={`${entry.id}-${item.questionId}-${idx}`}
+                                className="p-4 rounded-2xl bg-white border border-slate-200 space-y-2.5"
+                              >
+                                <div className="flex items-start justify-between gap-3">
+                                  <div className="space-y-1 min-w-0">
+                                    <span className="text-[10px] font-mono font-bold uppercase text-slate-500 block">
+                                      Q{item.questionNumber} &bull; {item.questionType}
+                                    </span>
+                                    <p className="text-xs sm:text-sm font-bold text-slate-900">
+                                      {item.questionPrompt}
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 flex-shrink-0">
+                                    {typeof item.scorePct === 'number' && (
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-50 text-slate-700 border border-slate-200">
+                                        {item.scorePct}%
+                                      </span>
+                                    )}
+                                    <span
+                                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-black uppercase ${
+                                        item.verdict === 'correct'
+                                          ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                                          : item.verdict === 'partial'
+                                            ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                            : 'bg-rose-100 text-rose-900 border border-rose-300'
+                                      }`}
+                                    >
+                                      {item.verdict === 'correct'
+                                        ? 'Correct ✓'
+                                        : item.verdict === 'partial'
+                                          ? 'Partial ~'
+                                          : 'Wrong ✗'}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="space-y-1">
+                                  <span className="text-[10px] font-mono font-black uppercase text-slate-500 block">
+                                    Your Answer
+                                  </span>
+                                  {item.questionType === 'Coding' || item.questionType === 'Find Error' ? (
+                                    <pre className="p-3 rounded-xl bg-slate-900 text-emerald-300 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap">
+                                      <code>{item.userAnswer || '(blank)'}</code>
+                                    </pre>
+                                  ) : (
+                                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-800 whitespace-pre-wrap">
+                                      {item.userAnswer || '(blank)'}
+                                    </div>
+                                  )}
+                                </div>
+
+                                {(item.feedback || item.whatWasMissing || item.referenceAnswer) && (
+                                  <div className="p-3 rounded-xl bg-indigo-50/40 border border-indigo-200/70 text-xs text-slate-700 space-y-1">
+                                    {item.feedback && (
+                                      <p>
+                                        <strong className="text-indigo-700 font-mono uppercase text-[10px] inline-flex items-center gap-1 mr-1">
+                                          <Sparkles className="w-3 h-3" />
+                                          AI Feedback:
+                                        </strong>
+                                        {item.feedback}
+                                      </p>
+                                    )}
+                                    {item.whatWasMissing && (
+                                      <p className="text-amber-800 text-[11px]">
+                                        <strong>Missing / To improve:</strong> {item.whatWasMissing}
+                                      </p>
+                                    )}
+                                    {item.verdict !== 'correct' && item.referenceAnswer && (
+                                      <p className="text-emerald-900 text-[11px]">
+                                        <strong>Reference Answer:</strong> {item.referenceAnswer}
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
+          {/* GRADED EVALUATION ARCHIVE */}
+          {attemptCategory === 'evaluation' && (() => {
+            const visibleEval = evaluationHistory.filter(
+              (ev) => attemptTopicFilter === 'all' || ev.topicId === attemptTopicFilter
+            );
+
+            if (isLoadingHistory && evaluationHistory.length === 0) {
+              return (
+                <div className="bg-white p-10 rounded-3xl border border-slate-200 text-center text-xs font-mono text-slate-500 flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                  <span>Loading your Graded Evaluation attempts...</span>
+                </div>
+              );
+            }
+
+            if (visibleEval.length === 0) {
+              return (
+                <div className="bg-white p-12 rounded-3xl border-2 border-dashed border-slate-300 text-center space-y-3">
+                  <Award className="w-12 h-12 text-slate-400 mx-auto" />
+                  <h3 className="text-lg font-black text-slate-900">No Graded Evaluations Submitted Yet</h3>
+                  <p className="text-xs text-slate-600 max-w-md mx-auto">
+                    Submitted proctored evaluations, your C++17 solutions, MCQ answers, descriptive responses, and DoubtTrace agent reviews will appear here.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onStartEvaluation(attemptTopicFilter === 'all' ? 'F01' : attemptTopicFilter)}
+                    className="neon-btn-primary px-5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <span>Start Graded Evaluation</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            }
+
+            return (
+              <div className="space-y-4">
+                {visibleEval.map((h) => {
+                  const isOpen = Boolean(expandedEvalIds[h.id]);
+                  const codingMap =
+                    h.submittedAnswers?.codingAnswers &&
+                    typeof h.submittedAnswers.codingAnswers === 'object'
+                      ? (h.submittedAnswers.codingAnswers as Record<string, string>)
+                      : null;
+                  const codingResults = Array.isArray(h.agentReview?.codingProblemResults)
+                    ? h.agentReview.codingProblemResults
+                    : [];
+                  const questionReviews = Array.isArray(h.agentReview?.questionReviews)
+                    ? h.agentReview.questionReviews
+                    : [];
+                  const descriptiveAns =
+                    h.submittedAnswers?.descriptiveAnswer ??
+                    h.agentReview?.descriptiveAnswer ??
+                    '';
+
+                  return (
+                    <div
+                      key={h.id}
+                      className="bg-white rounded-3xl border-2 border-slate-200 shadow-sm overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedEvalIds((prev) => ({
+                            ...prev,
+                            [h.id]: !prev[h.id]
+                          }))
+                        }
+                        className="w-full p-5 sm:p-6 text-left hover:bg-slate-50/80 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer"
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-mono font-black uppercase text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-md border border-indigo-200">
+                              {h.topicId} &bull; {h.difficultyMode}
+                            </span>
+                            <span
+                              className={`text-xs font-mono font-black px-2.5 py-0.5 rounded-full border ${
+                                h.passed
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                              }`}
+                            >
+                              {h.scorePercentage}% &bull; {h.passed ? 'Mastered ✓' : 'Revise'}
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-500">
+                              {new Date(h.createdAt).toLocaleString()}
+                            </span>
+                          </div>
+                          <h4 className="text-sm sm:text-base font-black text-slate-900 truncate">
+                            {h.agentReview?.codingProblemTitle || h.topicName}
+                          </h4>
+                          <p className="text-xs text-slate-600 font-mono font-medium">
+                            Coding: <strong>{h.codingScore ?? 0}/75</strong> ({h.codingTestsPassed}/{h.codingTestsTotal} tests)
+                            {' '}&bull; Theory: <strong>{h.quizScore ?? 0}/25</strong>
+                            {h.codingTimeComplexity ? ` • Time: ${h.codingTimeComplexity}` : ''}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-3 flex-shrink-0">
+                          <span className="p-2 rounded-xl bg-slate-100 text-slate-600">
+                            {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                          </span>
+                        </div>
+                      </button>
+
+                      {isOpen && (() => {
+                        const isAnsweredEvalPick = (val?: string | null) => {
+                          const s = String(val || '').trim();
+                          if (!s) return false;
+                          const low = s.toLowerCase();
+                          return (
+                            low !== 'not answered' &&
+                            low !== '(unanswered)' &&
+                            low !== 'no response written' &&
+                            low !== '(no descriptive answer submitted)' &&
+                            low !== '// no code submitted'
+                          );
+                        };
+
+                        const answeredCodingEntries = codingMap
+                          ? Object.entries(codingMap).filter(([probId, codeText]) => {
+                              const probMeta = codingResults.find((cr: any) => cr.problemId === probId);
+                              if (probMeta?.compileStatus === 'unattempted') return false;
+                              return Boolean(codeText && codeText.trim().length > 0);
+                            })
+                          : [];
+                        const answeredMcqs = questionReviews.filter((qr: any) =>
+                          isAnsweredEvalPick(qr.userPick)
+                        );
+                        const unattemptedMcqs = Math.max(0, questionReviews.length - answeredMcqs.length);
+                        const isDescAnswered = isAnsweredEvalPick(descriptiveAns);
+
+                        return (
+                          <div className="px-5 sm:px-6 pb-6 pt-3 border-t border-slate-100 space-y-4 bg-slate-50/40 text-xs">
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-600 bg-white px-3.5 py-2 rounded-xl border border-slate-200">
+                              <span>
+                                Coding Attempted: <strong className="text-indigo-700">{answeredCodingEntries.length}</strong>
+                              </span>
+                              <span>&bull;</span>
+                              <span>
+                                MCQs Answered: <strong className="text-emerald-700">{answeredMcqs.length}/{questionReviews.length}</strong>
+                                {unattemptedMcqs > 0 ? ` (${unattemptedMcqs} not attempted)` : ''}
+                              </span>
+                              <span>&bull;</span>
+                              <span>
+                                Descriptive: <strong>{isDescAnswered ? 'Answered' : 'Not Attempted'}</strong>
+                              </span>
+                            </div>
+
+                            {/* Submitted C++ Code (Only Attempted) */}
+                            {answeredCodingEntries.length > 0 ? (
+                              <div className="space-y-3">
+                                {answeredCodingEntries.map(([probId, codeText], cIdx) => {
+                                  const probMeta = codingResults.find((cr: any) => cr.problemId === probId);
+                                  return (
+                                    <div key={probId} className="space-y-1.5">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[10px] font-mono font-black uppercase text-slate-600 flex items-center gap-1.5">
+                                          <Code2 className="w-3.5 h-3.5 text-indigo-600" />
+                                          <span>
+                                            C++ Problem {cIdx + 1}: {probMeta?.title || probId}
+                                          </span>
+                                        </span>
+                                        {probMeta && (
+                                          <span className="text-[10px] font-mono font-bold text-slate-600">
+                                            {probMeta.testsPassed}/{probMeta.testsTotal} tests &bull; {probMeta.analyzedTimeComplexity}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <pre className="p-3.5 rounded-xl bg-slate-950 text-emerald-300 font-mono text-[11px] overflow-x-auto max-h-60 whitespace-pre-wrap">
+                                        <code>{codeText}</code>
+                                      </pre>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ) : h.submittedCode && isAnsweredEvalPick(h.submittedCode) ? (
+                              <div className="space-y-1.5">
+                                <span className="text-[10px] font-mono font-black uppercase text-slate-600 block">
+                                  Submitted C++17 Code
+                                </span>
+                                <pre className="p-3.5 rounded-xl bg-slate-950 text-emerald-300 font-mono text-[11px] overflow-x-auto max-h-60 whitespace-pre-wrap">
+                                  <code>{h.submittedCode}</code>
+                                </pre>
+                              </div>
+                            ) : null}
+
+                            {Array.isArray(h.agentReview?.codingReviewNotes) &&
+                              h.agentReview.codingReviewNotes.length > 0 &&
+                              answeredCodingEntries.length > 0 && (
+                                <div className="p-3.5 rounded-2xl bg-white border border-slate-200 space-y-1">
+                                  <span className="text-[10px] font-mono font-black uppercase text-indigo-700 block">
+                                    Agent Coding Review
+                                  </span>
+                                  <ul className="list-disc list-inside text-slate-700 space-y-1">
+                                    {h.agentReview.codingReviewNotes.map((note: string, i: number) => (
+                                      <li key={i}>{note}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+
+                            {/* Descriptive Response (Only When Answered) */}
+                            {isDescAnswered && (
+                              <div className="p-4 rounded-2xl bg-white border border-slate-200 space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[10px] font-mono font-black uppercase text-slate-600">
+                                    Descriptive Answer
+                                  </span>
+                                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                    Score: {h.descriptiveScore ?? 0}/10
+                                  </span>
+                                </div>
+                                {h.agentReview?.descriptiveQuestion && (
+                                  <p className="font-bold text-slate-900">
+                                    {h.agentReview.descriptiveQuestion}
+                                  </p>
+                                )}
+                                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 whitespace-pre-wrap">
+                                  {descriptiveAns}
+                                </div>
+                                {h.agentReview?.descriptiveFeedback && (
+                                  <p className="text-indigo-900 text-[11px]">
+                                    <strong>Agent Feedback:</strong> {h.agentReview.descriptiveFeedback}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Answered MCQ Answers Only */}
+                            {answeredMcqs.length > 0 && (
+                              <div className="space-y-2">
+                                <span className="text-[10px] font-mono font-black uppercase text-slate-600 block">
+                                  Answered MCQs ({answeredMcqs.length})
+                                </span>
+                                <div className="space-y-2">
+                                  {answeredMcqs.map((qr: any, qIdx: number) => (
+                                    <div
+                                      key={qr.questionId || qIdx}
+                                      className="p-3 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                                    >
+                                      <div className="space-y-0.5 min-w-0">
+                                        <p className="font-bold text-slate-900">{qr.question}</p>
+                                        <p className="text-[11px] text-slate-600">
+                                          Your pick: <strong>{qr.userPick}</strong>
+                                          {!qr.isCorrect && qr.correctPick && (
+                                            <>
+                                              {' '}&bull; Correct: <strong className="text-emerald-700">{qr.correctPick}</strong>
+                                            </>
+                                          )}
+                                        </p>
+                                      </div>
+                                      <span
+                                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-black uppercase self-start sm:self-center flex-shrink-0 ${
+                                          qr.isCorrect
+                                            ? 'bg-emerald-100 text-emerald-800'
+                                            : 'bg-rose-100 text-rose-800'
+                                        }`}
+                                      >
+                                        {qr.isCorrect ? 'Correct ✓' : 'Wrong ✗'}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
       )}
 

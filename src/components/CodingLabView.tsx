@@ -29,7 +29,8 @@ import {
   saveSolvedProblemIds,
   loadSolvedProblemIds
 } from '../services/userStorage';
-import { PLACEMENT_QUESTION_BANK,
+import {
+  PLACEMENT_QUESTION_BANK,
   PlacementProblem,
   ProblemTopic,
   DifficultyLevel,
@@ -64,6 +65,7 @@ interface CodingLabViewProps {
     isOptimal: boolean;
   }) => void;
   initialProblemId?: string;
+  isProMember?: boolean;
 }
 
 // =========================================================================
@@ -1073,7 +1075,8 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
   onNavigateTab,
   onOpenVisualizer,
   onRecordCodingRun,
-  initialProblemId
+  initialProblemId,
+  isProMember = false
 }) => {
   // 60-Question Placement Bank State
   const [problemsCatalog, setProblemsCatalog] = useState<PlacementProblem[]>(PLACEMENT_QUESTION_BANK);
@@ -1085,6 +1088,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
     spaceComplexity: string;
   } | null>(null);
 
+  const codeGutterRef = React.useRef<HTMLDivElement | null>(null);
   const [selectedProblemId, setSelectedProblemId] = useState<string>(
     initialProblemId || PLACEMENT_QUESTION_BANK[0].id
   );
@@ -1097,7 +1101,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
           setProblemsCatalog(res.problems);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
     };
@@ -1139,7 +1143,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
         setSubmissionsHistory(subs);
         setUnlockedSolution(sol);
       })
-      .catch(() => {})
+      .catch(() => { })
       .finally(() => {
         if (!cancelled) setLoadingSubmissions(false);
       });
@@ -1654,7 +1658,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
               isOptimal: false
             });
           }
-          fetchProblemSubmissions(currentProblem.id).then(setSubmissionsHistory).catch(() => {});
+          fetchProblemSubmissions(currentProblem.id).then(setSubmissionsHistory).catch(() => { });
           setIsExecuting(false);
           return;
         }
@@ -1738,7 +1742,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
               isOptimal: allPassed && complexityReport.isOptimal
             });
           }
-          fetchProblemSubmissions(currentProblem.id).then(setSubmissionsHistory).catch(() => {});
+          fetchProblemSubmissions(currentProblem.id).then(setSubmissionsHistory).catch(() => { });
 
           if (allPassed) {
             try {
@@ -1752,7 +1756,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
               .then((sol) => {
                 if (sol) setUnlockedSolution(sol);
               })
-              .catch(() => {});
+              .catch(() => { });
 
             if (onRecordCodingRun) {
               onRecordCodingRun({
@@ -1971,11 +1975,10 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                               type="button"
                               onClick={() => onNavigateToNote?.(nid, cid)}
                               title={`Open ${cid} in ${note?.title ?? nid}`}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border transition-colors cursor-pointer ${
-                                isProv
-                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
-                                  : 'bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900 border-emerald-200'
-                              }`}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border transition-colors cursor-pointer ${isProv
+                                ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                                : 'bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900 border-emerald-200'
+                                }`}
                             >
                               <span>{cid}</span>
                               {cInfo && <span className="font-sans font-medium text-slate-700">— {cInfo.name}</span>}
@@ -1991,11 +1994,10 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                           return (
                             <div
                               key={cid}
-                              className={`inline-flex flex-wrap items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border ${
-                                isProv
-                                  ? 'bg-amber-50 text-amber-900 border-amber-300'
-                                  : 'bg-emerald-50/70 text-emerald-900 border-emerald-200'
-                              }`}
+                              className={`inline-flex flex-wrap items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border ${isProv
+                                ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                : 'bg-emerald-50/70 text-emerald-900 border-emerald-200'
+                                }`}
                             >
                               <span>{cid}</span>
                               {cInfo && <span className="font-sans font-medium text-slate-700">— {cInfo.name}</span>}
@@ -2299,23 +2301,35 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                   )}
                 </button>
 
-                {/* C++ Visualizer Button */}
+                {/* C++ Visualizer Button (TraceON Pro) */}
                 <button
                   onClick={handleRunAndTrace}
                   disabled={isExecuting}
                   className="px-3.5 py-1.5 rounded-xl bg-cyan-950/90 hover:bg-cyan-900 disabled:opacity-50 text-cyan-200 border border-cyan-700/80 font-mono font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
-                  title="Visualize memory and pointer execution step-by-step in C++ Visualizer"
+                  title={
+                    isProMember
+                      ? 'Visualize memory and pointer execution step-by-step in C++ Visualizer'
+                      : 'C++ Memory & Pointer Visualizer (TraceON Pro Feature)'
+                  }
                 >
                   <Eye className="w-3.5 h-3.5 text-cyan-400" />
                   <span>Visualize Execution</span>
+                  {!isProMember && (
+                    <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 text-[9px] font-black uppercase">
+                      PRO
+                    </span>
+                  )}
                 </button>
               </div>
             </div>
 
-            {/* Code Surface */}
-            <div className="flex font-mono text-xs overflow-hidden relative min-h-[440px] bg-[#18181b]">
+            {/* Code Surface (Fixed 20-Line Height: 512px, Scrolls After 20 Lines) */}
+            <div className="flex font-mono text-xs overflow-hidden relative h-[512px] bg-[#18181b]">
               {/* Line Numbers Gutter */}
-              <div className="w-14 bg-[#141416] py-3 text-right pr-2 select-none text-slate-500 border-r border-slate-800/80 space-y-0 text-xs leading-6">
+              <div
+                ref={codeGutterRef}
+                className="w-14 h-full overflow-hidden bg-[#141416] pt-3 pb-8 text-right pr-2 select-none text-slate-500 border-r border-slate-800/80 space-y-0 text-xs leading-6 flex-shrink-0"
+              >
                 {Array.from({ length: Math.max(lineCount, 20) }).map((_, i) => {
                   const lineNum = i + 1;
                   const isExecuted = consoleTab === 'trace' && lineNum === activeStep.executedLine && !diagnostic;
@@ -2343,13 +2357,19 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
               </div>
 
               {/* Editable Textarea */}
-              <div className="flex-1 relative overflow-auto">
+              <div className="flex-1 h-full relative overflow-hidden">
                 <textarea
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                   onKeyDown={handleKeyDown}
+                  onScroll={(e) => {
+                    if (codeGutterRef.current) {
+                      codeGutterRef.current.scrollTop = e.currentTarget.scrollTop;
+                    }
+                  }}
+                  wrap="off"
                   spellCheck={false}
-                  className="w-full h-full min-h-[440px] p-3 pl-4 bg-transparent text-slate-100 font-mono text-xs leading-6 resize-none focus:outline-none focus:ring-0 selection:bg-cyan-900/60"
+                  className="w-full h-full p-3 pl-4 bg-transparent text-slate-100 font-mono text-xs leading-6 resize-none focus:outline-none focus:ring-0 selection:bg-cyan-900/60 overflow-y-auto overflow-x-auto whitespace-pre"
                   style={{ tabSize: 4 }}
                   placeholder="// Write your C++ solution here..."
                 />
@@ -2835,7 +2855,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    navigator.clipboard?.writeText(execResult.submittedCode || '').catch(() => {});
+                                    navigator.clipboard?.writeText(execResult.submittedCode || '').catch(() => { });
                                     setCopiedSubmittedCode(true);
                                     setTimeout(() => setCopiedSubmittedCode(false), 1800);
                                   }}
@@ -3006,17 +3026,35 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                 </div>
               )}
 
-              {/* TAB 3: TRACEON MEMORY / PYTHON TUTOR C++ VISUALIZER */}
+              {/* TAB 3: TRACEON MEMORY / PYTHON TUTOR C++ VISUALIZER (PRO ONLY) */}
               {consoleTab === 'trace' && (
                 <div className="pt-1">
-                  <PythonTutorVisualizer
-                    code={code}
-                    steps={steps}
-                    currentStepIdx={currentStepIdx}
-                    onStepChange={setCurrentStepIdx}
-                    isFullScreen={isTraceFullScreen}
-                    onToggleFullScreen={() => setIsTraceFullScreen(true)}
-                  />
+                  {isProMember ? (
+                    <PythonTutorVisualizer
+                      code={code}
+                      steps={steps}
+                      currentStepIdx={currentStepIdx}
+                      onStepChange={setCurrentStepIdx}
+                      isFullScreen={isTraceFullScreen}
+                      onToggleFullScreen={() => setIsTraceFullScreen(true)}
+                    />
+                  ) : (
+                    <div className="p-6 rounded-2xl bg-zinc-900 border border-amber-500/30 text-center space-y-2.5">
+                      <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-mono font-black uppercase">
+                        TraceON Pro Feature
+                      </span>
+                      <p className="text-xs text-zinc-300 font-medium">
+                        Step-by-step C++ Memory &amp; Pointer Visualization is reserved for TraceON Pro members.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => onOpenVisualizer?.(code, userTestCases[selectedCaseIdx]?.input || '')}
+                        className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-mono text-xs font-black cursor-pointer"
+                      >
+                        View Pro Upgrade Options
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -3046,11 +3084,10 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                             <div className="space-y-1">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span
-                                  className={`font-bold uppercase text-[11px] px-2 py-0.5 rounded ${
-                                    sub.status === 'accepted'
-                                      ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-700/50'
-                                      : 'bg-rose-950/80 text-rose-400 border border-rose-700/50'
-                                  }`}
+                                  className={`font-bold uppercase text-[11px] px-2 py-0.5 rounded ${sub.status === 'accepted'
+                                    ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-700/50'
+                                    : 'bg-rose-950/80 text-rose-400 border border-rose-700/50'
+                                    }`}
                                 >
                                   {sub.status.replace(/_/g, ' ')}
                                 </span>
@@ -3095,7 +3132,7 @@ export const CodingLabView: React.FC<CodingLabViewProps> = ({
                                 <span>Submitted C++17 Source Code</span>
                                 <button
                                   type="button"
-                                  onClick={() => navigator.clipboard?.writeText(sub.submittedCode || '').catch(() => {})}
+                                  onClick={() => navigator.clipboard?.writeText(sub.submittedCode || '').catch(() => { })}
                                   className="px-2 py-0.5 rounded bg-[#27272a] hover:bg-zinc-700 text-zinc-200 border border-zinc-700 text-[10px] inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <Copy className="w-3 h-3" />

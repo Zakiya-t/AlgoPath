@@ -20,6 +20,7 @@ interface SidebarProps {
   onSelectTab: (tab: NavigationTab) => void;
   userName: string;
   userEmail: string;
+  isProMember?: boolean;
   onSignOut: () => void;
   onClose?: () => void;
 }
@@ -29,6 +30,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectTab,
   userName,
   userEmail,
+  isProMember = false,
   onSignOut,
   onClose
 }) => {
@@ -95,7 +97,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'C++ Visualizer',
       icon: Cpu,
       section: 'coding',
-      tag: 'Interactive'
+      tag: isProMember ? 'PRO ✓' : 'PRO'
     },
 
     // System
@@ -219,8 +221,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span className="truncate">{item.label}</span>
                 </div>
                 {item.tag && (
-                  <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded font-medium ${
-                    isActive ? 'bg-cyan-200/60 text-cyan-800' : 'bg-slate-100 text-slate-500'
+                  <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded font-bold ${
+                    item.id === 'visualizer'
+                      ? isProMember
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        : 'bg-amber-100 text-amber-900 border border-amber-300'
+                      : isActive
+                        ? 'bg-cyan-200/60 text-cyan-800'
+                        : 'bg-slate-100 text-slate-500'
                   }`}>
                     {item.tag}
                   </span>

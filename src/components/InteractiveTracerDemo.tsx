@@ -41,15 +41,15 @@ export const InteractiveTracerDemo: React.FC = () => {
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Zap className="w-4 h-4 text-emerald-600" />
-              <span className="text-xs font-mono font-bold uppercase tracking-wider text-emerald-700">
+              <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
                 Interactive Engine Preview
               </span>
             </div>
             <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-              C++ Spatial Memory &amp; Pointer Tracer
+              C++ Memory &amp; Pointer Visualizer
             </h3>
             <p className="text-xs sm:text-sm text-slate-600 font-medium">
-              Step through C++ pointers in real time. Watch addresses mutate by exact <code className="text-emerald-700 font-mono font-bold">sizeof(int)</code> increments.
+              Step through C++ pointers in real time. Watch addresses step by <code className="text-emerald-700 font-mono font-bold">sizeof(int)</code> or jump across heap nodes.
             </p>
           </div>
 
@@ -86,14 +86,14 @@ export const InteractiveTracerDemo: React.FC = () => {
             <div className="flex items-center gap-3">
               <button
                 onClick={handleNextStep}
-                className="neon-btn-primary px-5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2"
+                className="neon-btn-primary px-5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Step Forward (`ptr++`)</span>
+                <span>Step Forward (<code>{structureType === 'array' ? 'ptr++' : 'curr = curr->next'}</code>)</span>
               </button>
               <button
                 onClick={handleReset}
-                className="bg-white px-4 py-2.5 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 border border-slate-200 shadow-xs flex items-center gap-1.5"
+                className="bg-white px-4 py-2.5 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 border border-slate-200 shadow-xs flex items-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset</span>
@@ -147,7 +147,7 @@ export const InteractiveTracerDemo: React.FC = () => {
           ) : (
             <div className="space-y-4">
               <div className="text-xs font-mono text-slate-600">
-                Heap Nodes: <span className="text-cyan-700 font-bold">Non-contiguous Heap Allocation (`ListNode*`)</span>
+                Heap Nodes: <span className="text-cyan-700 font-bold">Non-contiguous Heap Allocation (<code>ListNode*</code>)</span>
               </div>
               <div className="flex flex-col sm:flex-row items-center justify-between gap-4 overflow-x-auto py-2">
                 {linkedData.map((node, idx) => {
@@ -196,7 +196,7 @@ export const InteractiveTracerDemo: React.FC = () => {
               <span className="text-emerald-700 font-bold">Execution Inspection:</span>
               <p className="text-slate-600">
                 {structureType === 'array' ? (
-                  <>Current pointer address is <code className="text-emerald-700 font-bold">{arrayData[currentStep].addr}</code>. Dereferenced value is <code className="text-emerald-700 font-bold">*{arrayData[currentStep].val}</code>. Notice contiguous 4-byte jump (<code className="text-emerald-700 font-bold">+ sizeof(int)</code>) between consecutive memory indices.</>
+                  <>Current pointer address is <code className="text-emerald-700 font-bold">{arrayData[currentStep].addr}</code>. Dereferenced <code className="text-emerald-700 font-bold">*ptr</code> yields <code className="text-emerald-700 font-bold">{arrayData[currentStep].val}</code>. Notice contiguous 4-byte offset (<code className="text-emerald-700 font-bold">+ sizeof(int)</code>) between consecutive elements.</>
                 ) : (
                   <>Traversing dynamic heap chain. Dereferencing <code className="text-cyan-700 font-bold">curr-&gt;val ({linkedData[currentStep].val})</code>. Next target heap address is <code className="text-cyan-700 font-bold">{linkedData[currentStep].nextAddr}</code>.</>
                 )}

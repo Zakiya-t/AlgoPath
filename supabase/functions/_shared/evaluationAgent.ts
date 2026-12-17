@@ -196,7 +196,7 @@ async function discoverEdgeLiveModels(apiKey: string): Promise<string[]> {
 export async function callGeminiJson<T = Record<string, any>>(
   systemPrompt: string,
   userPrompt: string,
-  timeoutMs = 12000,
+  timeoutMs = 18000,
   maxOutputTokens = 2600,
   temperature = 0.45
 ): Promise<{ data: T | null; modelUsed: string | null; error?: string }> {
@@ -208,17 +208,18 @@ export async function callGeminiJson<T = Record<string, any>>(
     new Set([
       ...(cachedEdgeWorkingModel ? [cachedEdgeWorkingModel] : []),
       ...(envModel ? [envModel] : []),
-      'gemini-3.5-flash-lite',
-      'gemini-3.8-flash',
-      'gemini-4-hydrogen',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
       'gemini-flash-latest',
-      'gemini-2.5-flash'
+      'gemini-2.0-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash'
     ])
   );
   const candidateModels = [...baseCandidates];
   let discoveredOnce = false;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutMs, 18000));
 
   try {
     let lastStatus = 500;
@@ -239,7 +240,7 @@ export async function callGeminiJson<T = Record<string, any>>(
         });
       }
 
-      let modelNotFound = false;
+      let shouldDiscoverMore = false;
       for (const att of attempts) {
         const resp = await fetch(att.url, {
           method: 'POST',
@@ -261,7 +262,8 @@ export async function callGeminiJson<T = Record<string, any>>(
           const payload = await resp.json();
           const rawText = extractGeminiJsonText(payload);
           if (!rawText) {
-            return { data: null, modelUsed: null, error: 'Empty response from Gemini.' };
+            errSummaries.push(`${att.label} -> empty JSON`);
+            break;
           }
           cachedEdgeWorkingModel = model;
           const parsed = JSON.parse(rawText) as T;
@@ -271,13 +273,18 @@ export async function callGeminiJson<T = Record<string, any>>(
         lastStatus = resp.status;
         const errBody = await resp.text().catch(() => '');
         errSummaries.push(`${att.label} -> ${resp.status}: ${errBody.slice(0, 130)}`);
-        if (resp.status === 404) modelNotFound = true;
-        if (![400, 401, 403, 404].includes(resp.status)) {
-          return { data: null, modelUsed: null, error: `Gemini HTTP ${lastStatus}: ${errSummaries.join(' | ')}` };
+        if (cachedEdgeWorkingModel === model) {
+          cachedEdgeWorkingModel = null;
         }
+        // On transient overload / rate-limit (429, 500, 502, 503, 504), immediately try next Gemini model
+        if ([429, 500, 502, 503, 504].includes(resp.status)) {
+          shouldDiscoverMore = true;
+          break;
+        }
+        if (resp.status === 404) shouldDiscoverMore = true;
       }
 
-      if (modelNotFound && !discoveredOnce && mIdx === baseCandidates.length - 1) {
+      if (shouldDiscoverMore && !discoveredOnce && mIdx === baseCandidates.length - 1) {
         discoveredOnce = true;
         const live = await discoverEdgeLiveModels(apiKey);
         for (const lm of live) {

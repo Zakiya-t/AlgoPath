@@ -337,9 +337,10 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
   const [showPreSubmitConfirm, setShowPreSubmitConfirm] = useState<boolean>(false);
   const [showEndTestConfirm, setShowEndTestConfirm] = useState<boolean>(false);
   const [isGradingEval, setIsGradingEval] = useState<boolean>(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [testSubmitted, setTestSubmitted] = useState<boolean>(false);
   const [gradeResult, setGradeResult] = useState<AgentEvaluationGradeResult | null>(null);
-  const [showAgentTrace, setShowAgentTrace] = useState<boolean>(true);
+  const [showAgentTrace, setShowAgentTrace] = useState<boolean>(false);
   const [disputeSent, setDisputeSent] = useState<boolean>(false);
   const [disputeReason, setDisputeReason] = useState<string>('');
   const [evalHistory, setEvalHistory] = useState<EvaluationHistoryEntry[]>([]);
@@ -588,66 +589,74 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
   const handleSubmitEvaluation = async () => {
     if (!evalSession || isGradingEval) return;
     setIsGradingEval(true);
+    setSubmitError(null);
     setShowPreSubmitConfirm(false);
 
-    const graded = await submitAgentEvaluationSession({
-      session: evalSession,
-      mode: activeMode,
-      codingAnswers,
-      mcqAnswers: userAnswers,
-      descriptiveAnswer,
-      timeTakenSeconds: elapsedSeconds
-    });
-
-    setGradeResult(graded);
-    setTestSubmitted(true);
-    setIsGradingEval(false);
-
-    const todayDate = new Date().toISOString().split('T')[0];
-    const mcqById = new Map(evalSession.mcqs.map((m) => [m.id, m]));
-
-    const mistakeItems: MistakeVaultItem[] = graded.misconceptions.map((m, idx) => {
-      const mcqObj = mcqById.get(m.questionId);
-      return {
-        id: `mis_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-        topicId: m.topicId || selectedTopicId,
-        topicName: mcqObj?.topicName || evalSession.topicName,
-        question: m.question,
-        codeSnippet: mcqObj?.codeSnippet || undefined,
-        studentAnswer: m.userPick || 'Not answered',
-        correctAnswer: m.correctPick,
-        misconceptionTag: m.misconception,
-        explanation: m.explanation,
-        recommendedNoteId: m.noteId || (selectedTopicId === 'STR' ? 'A05' : selectedTopicId),
-        recommendedNoteSection: m.section || 'Review Topic Notes',
-        resolved: false,
-        timestamp: todayDate
-      };
-    });
-
-    const wrongQuestionSet = new Set(mistakeItems.map((m) => m.question));
-    const resolvedQuestionPrompts = evalSession.mcqs
-      .filter((m) => userAnswers[m.id] && !wrongQuestionSet.has(m.question))
-      .map((m) => m.question);
-
-    if (onRecordAssessment) {
-      onRecordAssessment({
-        id: `eval_${Date.now()}`,
-        title: evalSession.topicName,
+    try {
+      const graded = await submitAgentEvaluationSession({
+        session: evalSession,
         mode: activeMode,
-        score: graded.scorePercentage,
-        date: 'Just now',
-        topic: selectedTopicId,
-        topicId: selectedTopicId,
-        topicName: evalSession.topicName,
-        scorePercentage: graded.scorePercentage,
-        totalQuestions: graded.totalQuestions,
-        correctCount: graded.correctCount,
-        completedAt: 'Just now',
-        misconceptionsDetected: graded.misconceptions.map((m) => m.misconception),
-        mistakeItems,
-        resolvedQuestionPrompts
+        codingAnswers,
+        mcqAnswers: userAnswers,
+        descriptiveAnswer,
+        timeTakenSeconds: elapsedSeconds
       });
+
+      setGradeResult(graded);
+      setTestSubmitted(true);
+
+      const todayDate = new Date().toISOString().split('T')[0];
+      const mcqById = new Map((evalSession.mcqs || []).map((m) => [m.id, m]));
+
+      const mistakeItems: MistakeVaultItem[] = (graded.misconceptions || []).map((m, idx) => {
+        const mcqObj = mcqById.get(m.questionId);
+        return {
+          id: `mis_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+          topicId: m.topicId || selectedTopicId,
+          topicName: mcqObj?.topicName || evalSession.topicName,
+          question: m.question,
+          codeSnippet: mcqObj?.codeSnippet || undefined,
+          studentAnswer: m.userPick || 'Not answered',
+          correctAnswer: m.correctPick,
+          misconceptionTag: m.misconception,
+          explanation: m.explanation,
+          recommendedNoteId: m.noteId || (selectedTopicId === 'STR' ? 'A05' : selectedTopicId),
+          recommendedNoteSection: m.section || 'Review Topic Notes',
+          resolved: false,
+          timestamp: todayDate
+        };
+      });
+
+      const wrongQuestionSet = new Set(mistakeItems.map((m) => m.question));
+      const resolvedQuestionPrompts = (evalSession.mcqs || [])
+        .filter((m) => userAnswers[m.id] && !wrongQuestionSet.has(m.question))
+        .map((m) => m.question);
+
+      if (onRecordAssessment) {
+        onRecordAssessment({
+          id: `eval_${Date.now()}`,
+          title: evalSession.topicName,
+          mode: activeMode,
+          score: graded.scorePercentage,
+          date: 'Just now',
+          topic: selectedTopicId,
+          topicId: selectedTopicId,
+          topicName: evalSession.topicName,
+          scorePercentage: graded.scorePercentage,
+          totalQuestions: graded.totalQuestions,
+          correctCount: graded.correctCount,
+          completedAt: 'Just now',
+          misconceptionsDetected: (graded.misconceptions || []).map((m) => m.misconception),
+          mistakeItems,
+          resolvedQuestionPrompts
+        });
+      }
+    } catch (err: any) {
+      setSubmitError(
+        err?.message || 'Unable to submit evaluation right now. Please try submitting again.'
+      );
+    } finally {
+      setIsGradingEval(false);
     }
   };
 
@@ -1284,7 +1293,9 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
                               ))}
                             </ul>
                           )}
-                          {selectedHistoryEntry.agentReview?.descriptiveFeedback && (
+                          {selectedHistoryEntry.agentReview?.descriptiveFeedback &&
+                            String(selectedHistoryEntry.submittedAnswers?.descriptiveAnswer ?? selectedHistoryEntry.agentReview?.descriptiveAnswer ?? '').trim().length > 0 &&
+                            String(selectedHistoryEntry.submittedAnswers?.descriptiveAnswer ?? selectedHistoryEntry.agentReview?.descriptiveAnswer ?? '').trim().toLowerCase() !== 'not answered' && (
                             <p className="text-slate-700 bg-white p-3 rounded-xl border border-slate-200">
                               <strong>Descriptive Review ({selectedHistoryEntry.descriptiveScore ?? 0}/10):</strong>{' '}
                               {selectedHistoryEntry.agentReview.descriptiveFeedback}
@@ -1686,88 +1697,120 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
               </div>
             </div>
 
+            {submitError && (
+              <div className="p-3.5 rounded-2xl bg-rose-950/80 border border-rose-500/60 text-xs text-rose-100 flex items-center justify-between gap-3">
+                <span>
+                  <strong className="text-rose-300 font-mono">Submission Error:</strong> {submitError}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSubmitError(null)}
+                  className="px-2.5 py-1 rounded-lg bg-rose-900 hover:bg-rose-800 text-rose-100 font-mono text-[11px] font-bold cursor-pointer shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {isGradingEval && (
+              <div className="p-4 rounded-2xl bg-emerald-950/70 border border-emerald-500/50 text-xs text-emerald-100 flex items-center gap-3">
+                <Loader2 className="w-4 h-4 animate-spin text-emerald-400 shrink-0" />
+                <span>
+                  <strong>DoubtTrace Agent &amp; C++17 Judge running...</strong> Compiling your solutions, checking public &amp; hidden tests, and scoring MCQs &amp; descriptive explanation.
+                </span>
+              </div>
+            )}
+
             {showEndTestConfirm && (
-              <div className="p-4 rounded-2xl bg-rose-950/60 border border-rose-500/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="text-xs space-y-0.5">
-                  <div className="font-bold text-rose-200 flex items-center gap-1.5">
-                    <LogOut className="w-4 h-4 text-rose-400" />
+              <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+                <div className="max-w-lg w-full p-6 rounded-3xl bg-slate-950 border-2 border-rose-500/50 shadow-2xl space-y-4">
+                  <div className="font-bold text-base text-rose-200 flex items-center gap-2">
+                    <LogOut className="w-5 h-5 text-rose-400" />
                     <span>End Test Without Calculating Marks?</span>
                   </div>
-                  <p className="text-rose-100/80">
+                  <p className="text-xs text-rose-100/80 leading-relaxed">
                     Your timer will stop and you will return to the Evaluation Catalog. <strong>No marks will be calculated</strong>, no attempt will be saved, and your mastery &amp; Mistake Vault remain unchanged.
                   </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setShowEndTestConfirm(false)}
-                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
-                  >
-                    Resume Test
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowEndTestConfirm(false);
-                      setShowPreSubmitConfirm(false);
-                      setShowTimerStartedBanner(false);
-                      setHasConfirmedExamStart(false);
-                      setEvalSession(null);
-                      setIsTakingEvalQuiz(false);
-                      setTestSubmitted(false);
-                      setGradeResult(null);
-                      setSecondsLeft(0);
-                      setElapsedSeconds(0);
-                    }}
-                    className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer flex items-center gap-1.5"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Confirm End Test (No Score)</span>
-                  </button>
+                  <div className="flex items-center justify-end gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowEndTestConfirm(false)}
+                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+                    >
+                      Resume Test
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowEndTestConfirm(false);
+                        setShowPreSubmitConfirm(false);
+                        setShowTimerStartedBanner(false);
+                        setHasConfirmedExamStart(false);
+                        setEvalSession(null);
+                        setIsTakingEvalQuiz(false);
+                        setTestSubmitted(false);
+                        setGradeResult(null);
+                        setSecondsLeft(0);
+                        setElapsedSeconds(0);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer flex items-center gap-1.5"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Confirm End Test (No Score)</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
 
             {showPreSubmitConfirm && (
-              <div className="p-4 rounded-2xl bg-slate-900 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="text-xs space-y-0.5">
-                  <div className="font-bold text-amber-300 flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>Pre-Submit HITL Checkpoint — Confirm Final Grading</span>
+              <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+                <div className="max-w-lg w-full p-6 rounded-3xl bg-slate-950 border-2 border-amber-500/50 shadow-2xl space-y-4">
+                  <div className="font-bold text-base text-amber-300 flex items-center gap-2">
+                    <ShieldCheck className="w-5 h-5" />
+                    <span>Confirm Final Evaluation Submission</span>
                   </div>
-                  <p className="text-slate-300">
+                  <div className="p-3.5 rounded-2xl bg-slate-900 border border-slate-800 text-xs text-slate-300 space-y-1.5 leading-relaxed">
                     {evalProblems.map((p, i) => {
                       const codeVal = codingAnswers[p.id] || '';
                       const edited = codeVal.trim().length > 25 && codeVal.trim() !== (p.starterCode || '').trim();
                       return (
-                        <span key={p.id}>
-                          Q{i + 1} ({p.weightPoints ?? (i === 0 ? 35 : 40)} pts):{' '}
-                          <strong>{edited ? 'Edited' : codeVal.trim().length > 25 ? 'Starter Only' : 'Blank'}</strong> &bull;{' '}
-                        </span>
+                        <div key={p.id}>
+                          Coding Q{i + 1} ({p.weightPoints ?? (i === 0 ? 35 : 40)} pts):{' '}
+                          <strong className={edited ? 'text-emerald-300' : 'text-amber-300'}>
+                            {edited ? 'Edited' : codeVal.trim().length > 25 ? 'Starter Only' : 'Blank'}
+                          </strong>
+                        </div>
                       );
                     })}
-                    MCQs: <strong>{Object.keys(userAnswers).length}/{evalSession.mcqs.length}</strong> answered &bull; Descriptive:{' '}
-                    <strong>{descriptiveAnswer.trim().length >= 12 ? 'Written' : 'Blank (0/10)'}</strong> &bull; Elapsed:{' '}
-                    <strong>{formatDurationClock(elapsedSeconds)}</strong>
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setShowPreSubmitConfirm(false)}
-                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
-                  >
-                    Keep Editing
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isGradingEval}
-                    onClick={handleSubmitEvaluation}
-                    className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black cursor-pointer flex items-center gap-1.5"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Confirm &amp; Grade on C++17 Judge</span>
-                  </button>
+                    <div>
+                      MCQs Answered: <strong className="text-white">{Object.keys(userAnswers).length}/{evalSession.mcqs.length}</strong>
+                    </div>
+                    <div>
+                      Descriptive Answer: <strong className="text-white">{descriptiveAnswer.trim().length >= 12 ? 'Written' : 'Blank (0/10)'}</strong>
+                    </div>
+                    <div>
+                      Time Elapsed: <strong className="text-white">{formatDurationClock(elapsedSeconds)}</strong>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowPreSubmitConfirm(false)}
+                      className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+                    >
+                      Keep Editing
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isGradingEval}
+                      onClick={handleSubmitEvaluation}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-xs font-black cursor-pointer flex items-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Confirm &amp; Grade on C++17 Judge</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -2192,429 +2235,544 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({
           )}
         </div>
       ) : (
-        /* 4. POST-TEST DOUBTTRACE AGENT REVIEW, 75/25 BREAKDOWN & TRACE SCREEN */
-        <div className="bg-white p-6 sm:p-10 rounded-3xl border-2 border-slate-200/90 shadow-xl space-y-8 max-w-5xl mx-auto">
-          {gradeResult && (
+        /* 4. POST-TEST STRUCTURED SUMMARY, MARKS BREAKDOWN, ANSWERED REVIEW & MISTAKE VAULT */
+        <div className="bg-white p-6 sm:p-9 rounded-3xl border-2 border-slate-200/90 shadow-xl space-y-6 max-w-5xl mx-auto">
+          {gradeResult && (() => {
+            const isAnsweredValue = (val?: string | null) => {
+              const s = String(val || '').trim();
+              if (!s) return false;
+              const low = s.toLowerCase();
+              return (
+                low !== 'not answered' &&
+                low !== '(unanswered)' &&
+                low !== 'no response written' &&
+                low !== '(no descriptive answer submitted)'
+              );
+            };
+
+            const isCodingAttempted = (pr: any) => {
+              if (pr.compileStatus === 'unattempted') return false;
+              const codeText = (codingAnswers[pr.problemId] || pr.submittedCode || '').trim();
+              const starterTrim = (
+                evalProblems.find((p) => p.id === pr.problemId)?.starterCode || ''
+              ).trim();
+              if (pr.testsPassed > 0 || pr.compileStatus === 'accepted') return true;
+              return codeText.length > 0 && (!starterTrim || codeText !== starterTrim);
+            };
+
+            const allCoding = Array.isArray(gradeResult.codingProblemResults)
+              ? gradeResult.codingProblemResults
+              : [];
+            const codingRows = allCoding.map((pr) => {
+              const attempted = isCodingAttempted(pr);
+              const earned = Number(pr.earnedPoints ?? 0);
+              const maxPts = Number(pr.maxPoints ?? 0);
+              const verdict: 'not_attempted' | 'correct' | 'partial' | 'wrong' = !attempted
+                ? 'not_attempted'
+                : earned >= maxPts && maxPts > 0
+                  ? 'correct'
+                  : earned > 0
+                    ? 'partial'
+                    : 'wrong';
+              return { pr, attempted, earned, maxPts, verdict };
+            });
+
+            const allMcqs = Array.isArray(gradeResult.questionReviews) ? gradeResult.questionReviews : [];
+            const mcqMaxEach = allMcqs.length > 0 ? Math.round(15 / allMcqs.length) : 5;
+            const mcqRows = allMcqs.map((qr, idx) => {
+              const attempted = isAnsweredValue(qr.userPick);
+              const verdict: 'not_attempted' | 'correct' | 'wrong' = !attempted
+                ? 'not_attempted'
+                : qr.isCorrect
+                  ? 'correct'
+                  : 'wrong';
+              const earned = qr.isCorrect ? mcqMaxEach : 0;
+              return { qr, idx, attempted, earned, maxPts: mcqMaxEach, verdict };
+            });
+
+            const descAnswerText = String(
+              gradeResult.agentReview?.descriptiveAnswer || descriptiveAnswer || ''
+            ).trim();
+            const isDescAttempted = isAnsweredValue(descAnswerText);
+            const descEarned = Number(gradeResult.descriptiveScore ?? 0);
+            const descVerdict: 'not_attempted' | 'correct' | 'partial' | 'wrong' = !isDescAttempted
+              ? 'not_attempted'
+              : descEarned >= 10
+                ? 'correct'
+                : descEarned > 0
+                  ? 'partial'
+                  : 'wrong';
+
+            const allTaskVerdicts = [
+              ...codingRows.map((r) => r.verdict),
+              ...mcqRows.map((r) => r.verdict),
+              descVerdict
+            ];
+            const totalTasksCount = allTaskVerdicts.length;
+            const notAttemptedCount = allTaskVerdicts.filter((v) => v === 'not_attempted').length;
+            const attemptedCount = totalTasksCount - notAttemptedCount;
+            const correctTasksCount = allTaskVerdicts.filter((v) => v === 'correct').length;
+            const partialTasksCount = allTaskVerdicts.filter((v) => v === 'partial').length;
+            const wrongAttemptedCount = allTaskVerdicts.filter((v) => v === 'wrong').length;
+
+            const attemptedCodingRows = codingRows.filter((r) => r.attempted);
+            const answeredMcqRows = mcqRows.filter((r) => r.attempted);
+            const answeredMcqCount = answeredMcqRows.length;
+            const correctMcqCount = mcqRows.filter((r) => r.verdict === 'correct').length;
+            const wrongMcqCount = mcqRows.filter((r) => r.verdict === 'wrong').length;
+
+            const unattemptedCodingCount = codingRows.length - attemptedCodingRows.length;
+            const unattemptedMcqCount = mcqRows.length - answeredMcqCount;
+
+            const renderVerdictBadge = (v: 'not_attempted' | 'correct' | 'partial' | 'wrong') => {
+              if (v === 'correct') {
+                return (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-black uppercase bg-emerald-100 text-emerald-900 border border-emerald-300">
+                    Full Marks
+                  </span>
+                );
+              }
+              if (v === 'partial') {
+                return (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-black uppercase bg-amber-100 text-amber-900 border border-amber-300">
+                    Partial
+                  </span>
+                );
+              }
+              if (v === 'wrong') {
+                return (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-black uppercase bg-rose-100 text-rose-900 border border-rose-300">
+                    Wrong
+                  </span>
+                );
+              }
+              return (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-slate-100 text-slate-600 border border-slate-300">
+                  Not Attempted
+                </span>
+              );
+            };
+
+            const curId = gradeResult.topicId.toUpperCase();
+            const validIds = new Set(ALL_EVAL_NODES.map((n) => n.id));
+            const downstreamTargets = Array.from(
+              new Set(
+                LEVEL_RELATIONSHIPS.filter(
+                  (r) => r.from === curId && r.unlockRequired && validIds.has(r.to)
+                ).map((r) => r.to)
+              )
+            );
+            const masteredAfter = new Set(
+              Object.values(nodeProgress || {})
+                .filter((np) => np.masteryState === 'mastered')
+                .map((np) => np.nodeId)
+            );
+            if (gradeResult.passed) masteredAfter.add(curId);
+            const unlockedNext = gradeResult.passed
+              ? downstreamTargets.filter((tid) => arePrereqsSatisfied(tid, masteredAfter))
+              : [];
+            const awaitingOtherPrereqs = gradeResult.passed
+              ? downstreamTargets.filter((tid) => !arePrereqsSatisfied(tid, masteredAfter))
+              : [];
+
+            return (
             <>
-              <div className="text-center space-y-3 border-b border-slate-100 pb-6">
+              {/* 1. Score & Task Counts Header */}
+              <div className="text-center space-y-2.5 border-b border-slate-100 pb-6">
                 <div
-                  className={`w-16 h-16 rounded-2xl mx-auto flex items-center justify-center border ${
+                  className={`w-14 h-14 rounded-2xl mx-auto flex items-center justify-center border ${
                     gradeResult.passed
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
                       : 'bg-amber-50 border-amber-200 text-amber-600'
                   }`}
                 >
-                  <Award className="w-8 h-8" />
+                  <Award className="w-7 h-7" />
                 </div>
                 <span
-                  className={`text-xs font-mono font-bold uppercase tracking-widest ${
+                  className={`text-xs font-mono font-bold uppercase tracking-widest block ${
                     gradeResult.passed ? 'text-emerald-700' : 'text-amber-700'
                   }`}
                 >
-                  {gradeResult.passed ? 'Mastery Verified (>= 80% Unlocked)' : 'Needs Revision (< 80% Threshold)'}
+                  {gradeResult.passed ? 'Mastery Verified (≥ 80% Unlocked)' : 'Needs Revision (< 80% Threshold)'}
                 </span>
-                <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">
-                  Final Evaluation Score:{' '}
+                <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                  Score:{' '}
                   <span className={gradeResult.passed ? 'text-emerald-600' : 'text-amber-600'}>
-                    {gradeResult.scorePercentage}%
+                    {gradeResult.scorePercentage} / 100
+                  </span>{' '}
+                  <span className="text-lg font-mono font-bold text-slate-500">
+                    ({gradeResult.scorePercentage}%)
                   </span>
                 </h2>
-                <p className="text-xs sm:text-sm text-slate-600 font-medium">
-                  {gradeResult.topicName} &bull; Graded by DoubtTrace Agent ({gradeResult.agentReview?.reviewSource || gradeResult.gradedBy})
+                <p className="text-xs text-slate-600 font-medium">
+                  {gradeResult.topicName} &bull; {gradeResult.difficultyMode} &bull; Graded by DoubtTrace ({gradeResult.agentReview?.reviewSource || gradeResult.gradedBy})
                   {gradeResult.durationMinutes
-                    ? ` • Time: ${formatDurationClock(gradeResult.timeTakenSeconds ?? elapsedSeconds)} / ${gradeResult.durationMinutes}m (${gradeResult.assessmentTier || 'Timed'})`
+                    ? ` • ${formatDurationClock(gradeResult.timeTakenSeconds ?? elapsedSeconds)} / ${gradeResult.durationMinutes}m`
                     : ''}
                 </p>
+
+                {/* Crisp Attempted / Not Attempted / Full / Partial / Wrong Counts */}
+                <div className="pt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs font-mono">
+                  <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-bold">
+                    Attempted: {attemptedCount}/{totalTasksCount}
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 font-bold">
+                    Not Attempted: {notAttemptedCount}
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
+                    Full: {correctTasksCount}
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-bold">
+                    Partial: {partialTasksCount}
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 font-bold">
+                    Wrong: {wrongAttemptedCount}
+                  </span>
+                </div>
               </div>
 
-              {/* Next-Module Unlock Verdict (Submission Pass >= 80% Check) */}
-              {(() => {
-                const curId = gradeResult.topicId.toUpperCase();
-                const validIds = new Set(ALL_EVAL_NODES.map((n) => n.id));
-                const downstreamTargets = Array.from(
-                  new Set(
-                    LEVEL_RELATIONSHIPS.filter(
-                      (r) => r.from === curId && r.unlockRequired && validIds.has(r.to)
-                    ).map((r) => r.to)
-                  )
-                );
-                const masteredAfter = new Set(
-                  Object.values(nodeProgress || {})
-                    .filter((np) => np.masteryState === 'mastered')
-                    .map((np) => np.nodeId)
-                );
-                if (gradeResult.passed) masteredAfter.add(curId);
-
-                const unlockedNext = gradeResult.passed
-                  ? downstreamTargets.filter((tid) => arePrereqsSatisfied(tid, masteredAfter))
-                  : [];
-                const awaitingOtherPrereqs = gradeResult.passed
-                  ? downstreamTargets.filter((tid) => !arePrereqsSatisfied(tid, masteredAfter))
-                  : [];
-
-                return (
-                  <div
-                    className={`p-4 sm:p-5 rounded-2xl border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                      gradeResult.passed
-                        ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950'
-                        : 'bg-amber-50/80 border-amber-300 text-amber-950'
-                    }`}
-                  >
-                    <div className="space-y-1 text-xs">
-                      <div className="font-mono font-black uppercase tracking-wider flex items-center gap-2">
-                        {gradeResult.passed ? (
-                          <>
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                            <span>Progression Check Passed (&ge; 80%)</span>
-                          </>
-                        ) : (
-                          <>
-                            <Lock className="w-4 h-4 text-amber-700" />
-                            <span>Progression Gate Not Cleared (&lt; 80%)</span>
-                          </>
-                        )}
-                      </div>
-                      {gradeResult.passed ? (
-                        <p className="text-slate-700 leading-relaxed">
-                          {unlockedNext.length > 0 ? (
-                            <>
-                              Unlocked next module(s):{' '}
-                              <strong>
-                                {unlockedNext.map((id) => `${id} (${NODE_TITLES[id] || id})`).join(', ')}
-                              </strong>
-                              .
-                            </>
-                          ) : downstreamTargets.length > 0 ? (
-                            <>
-                              <strong>{curId}</strong> is now Mastered! Complete remaining prerequisites for{' '}
-                              <strong>{awaitingOtherPrereqs.join(', ')}</strong> (
-                              {awaitingOtherPrereqs
-                                .map((tid) => `${tid}: ${formatMissingPrereqs(tid, masteredAfter)}`)
-                                .join('; ')}
-                              ).
-                            </>
-                          ) : (
-                            <>Track milestone <strong>{curId}</strong> mastered cleanly!</>
-                          )}
-                        </p>
-                      ) : (
-                        <p className="text-slate-700 leading-relaxed">
-                          Score <strong>{gradeResult.scorePercentage}%</strong> is below the <strong>80% pass threshold</strong>.{' '}
-                          {downstreamTargets.length > 0
-                            ? `Next module(s) (${downstreamTargets.join(', ')}) remain locked until you score ≥80% on ${curId}.`
-                            : `Retake ${curId} with a fresh Agent set to achieve ≥80% Mastery.`}
-                        </p>
-                      )}
-                    </div>
-
-                    {gradeResult.passed && unlockedNext.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => openExamBriefing(unlockedNext[0])}
-                        className="shrink-0 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-mono font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-                      >
-                        <span>Start Next: {unlockedNext[0]}</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
+              {/* Next-Module Unlock Verdict */}
+              <div
+                className={`p-4 rounded-2xl border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  gradeResult.passed
+                    ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950'
+                    : 'bg-amber-50/80 border-amber-300 text-amber-950'
+                }`}
+              >
+                <div className="space-y-0.5 text-xs">
+                  <div className="font-mono font-black uppercase tracking-wider flex items-center gap-2">
+                    {gradeResult.passed ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                        <span>Progression Gate Cleared (≥ 80%)</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="w-4 h-4 text-amber-700" />
+                        <span>Progression Gate Not Cleared (&lt; 80%)</span>
+                      </>
                     )}
                   </div>
-                );
-              })()}
-
-              {/* 75% Coding + 25% Quiz/Descriptive Breakdown Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-5 rounded-2xl bg-slate-950 text-white border border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-mono font-bold uppercase text-cyan-400">Section A &bull; C++17 Coding Lab (75%)</span>
-                    <span className="text-lg font-mono font-black text-white">{gradeResult.codingScore} / 75</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-xs font-mono">
-                    <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
-                      <span className="text-slate-400 block text-[10px]">Test Correctness</span>
-                      <span className="text-white font-bold">
-                        {gradeResult.agentReview.codingCorrectnessScore}/60 ({gradeResult.agentReview.testsPassed}/{gradeResult.agentReview.testsTotal} passed)
-                      </span>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
-                      <span className="text-slate-400 block text-[10px]">Big-O &amp; Code Review</span>
-                      <span className="text-emerald-400 font-bold">
-                        {gradeResult.agentReview.codingComplexityScore}/15 ({gradeResult.agentReview.analyzedTimeComplexity})
-                      </span>
-                    </div>
-                  </div>
-                  <ul className="space-y-1 text-xs text-slate-300 list-disc list-inside">
-                    {(gradeResult.agentReview.codingReviewNotes || []).map((note, idx) => (
-                      <li key={idx}>{note}</li>
-                    ))}
-                  </ul>
+                  <p className="text-slate-700 leading-relaxed">
+                    {gradeResult.passed ? (
+                      unlockedNext.length > 0 ? (
+                        <>Unlocked next: <strong>{unlockedNext.map((id) => `${id} (${NODE_TITLES[id] || id})`).join(', ')}</strong>.</>
+                      ) : downstreamTargets.length > 0 ? (
+                        <>
+                          <strong>{curId}</strong> Mastered! Complete remaining prerequisites for{' '}
+                          <strong>{awaitingOtherPrereqs.join(', ')}</strong> (
+                          {awaitingOtherPrereqs
+                            .map((tid) => `${tid}: ${formatMissingPrereqs(tid, masteredAfter)}`)
+                            .join('; ')}
+                          ).
+                        </>
+                      ) : (
+                        <>Module <strong>{curId}</strong> mastered cleanly.</>
+                      )
+                    ) : (
+                      <>
+                        Scored <strong>{gradeResult.scorePercentage}%</strong> (requires ≥80% to unlock{' '}
+                        {downstreamTargets.length > 0 ? downstreamTargets.join(', ') : 'mastery'}).
+                      </>
+                    )}
+                  </p>
                 </div>
 
-                <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-mono font-bold uppercase text-indigo-700">Section B &bull; Quiz + Descriptive (25%)</span>
-                    <span className="text-lg font-mono font-black text-slate-900">{gradeResult.quizScore} / 25</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-xs font-mono">
-                    <div className="p-2.5 rounded-xl bg-white border border-slate-200">
-                      <span className="text-slate-500 block text-[10px]">Adaptive MCQs</span>
-                      <span className="text-slate-900 font-bold">
-                        {gradeResult.quizMcqScore}/15 ({gradeResult.correctCount}/{gradeResult.totalQuestions} right)
+                {gradeResult.passed && unlockedNext.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openExamBriefing(unlockedNext[0])}
+                    className="shrink-0 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-mono font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    <span>Start Next: {unlockedNext[0]}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* 2. Per-Task Marks Breakdown Table (One Clean View, Zero Duplication) */}
+              <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white">
+                <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between text-xs font-mono">
+                  <span className="font-bold uppercase tracking-wider">Marks Breakdown</span>
+                  <span className="font-black text-emerald-400">
+                    Coding {gradeResult.codingScore}/75 &bull; Quiz {gradeResult.quizMcqScore}/15 &bull; Descriptive {gradeResult.descriptiveScore}/10
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100 text-xs">
+                  {codingRows.map(({ pr, attempted, earned, maxPts, verdict }) => (
+                    <div key={pr.problemId} className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono font-bold text-[10px] text-slate-700 shrink-0">
+                          C++ Q{pr.problemIndex}
+                        </span>
+                        <span className="font-bold text-slate-900 truncate">{pr.title}</span>
+                        {renderVerdictBadge(verdict)}
+                        {attempted && (
+                          <span className="text-[11px] font-mono text-slate-500">
+                            {pr.testsPassed}/{pr.testsTotal} tests &bull; {pr.analyzedTimeComplexity}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono font-black text-slate-900 shrink-0">
+                        {earned} / {maxPts}
                       </span>
                     </div>
-                    <div className="p-2.5 rounded-xl bg-white border border-slate-200">
-                      <span className="text-slate-500 block text-[10px]">Descriptive Rubric</span>
-                      <span className="text-indigo-700 font-bold">{gradeResult.descriptiveScore}/10</span>
+                  ))}
+
+                  <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 font-mono font-bold text-[10px] text-indigo-800 shrink-0">
+                        MCQs
+                      </span>
+                      <span className="font-bold text-slate-900">
+                        Adaptive Quiz ({answeredMcqCount}/{mcqRows.length} attempted)
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-500">
+                        {correctMcqCount} right, {wrongMcqCount} wrong
+                        {unattemptedMcqCount > 0 ? `, ${unattemptedMcqCount} skipped` : ''}
+                      </span>
                     </div>
+                    <span className="font-mono font-black text-slate-900 shrink-0">
+                      {gradeResult.quizMcqScore} / 15
+                    </span>
                   </div>
-                  <p className="text-xs text-slate-700 leading-relaxed bg-white p-3 rounded-xl border border-slate-200">
-                    <strong>Descriptive Feedback:</strong> {gradeResult.agentReview.descriptiveFeedback}
-                  </p>
+
+                  <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="px-2 py-0.5 rounded bg-purple-50 border border-purple-200 font-mono font-bold text-[10px] text-purple-800 shrink-0">
+                        Desc
+                      </span>
+                      <span className="font-bold text-slate-900">Descriptive Reasoning</span>
+                      {renderVerdictBadge(descVerdict)}
+                    </div>
+                    <span className="font-mono font-black text-slate-900 shrink-0">
+                      {descEarned} / 10
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              {/* Per-Problem Coding Results Breakdown (Q1 = 35 pts, Q2 = 40 pts) */}
-              {Array.isArray(gradeResult.codingProblemResults) && gradeResult.codingProblemResults.length > 0 ? (
-                <div className="space-y-3">
-                  <span className="text-xs font-mono font-bold uppercase text-slate-600 block">
-                    C++17 Judge Breakdown by Coding Problem (Public + Hidden Suite)
-                  </span>
-                  <div className="grid md:grid-cols-2 gap-4">
-                    {gradeResult.codingProblemResults.map((pr) => (
-                      <div key={pr.problemId} className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono font-black text-slate-900">
-                            Q{pr.problemIndex}: {pr.title}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded font-mono font-bold ${
-                              pr.compileStatus === 'accepted'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
-                          >
-                            {pr.earnedPoints} / {pr.maxPoints} pts
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-600">
-                          <span>Tests: <strong>{pr.testsPassed}/{pr.testsTotal}</strong></span>
-                          <span>&bull;</span>
-                          <span>Big-O: <strong>{pr.analyzedTimeComplexity} / {pr.analyzedSpaceComplexity}</strong></span>
-                          <span>&bull;</span>
-                          <span>Target: {pr.targetTimeComplexity}</span>
-                        </div>
-                        {Array.isArray(pr.testCaseResults) && pr.testCaseResults.length > 0 && (
-                          <div className="grid grid-cols-2 gap-1.5">
-                            {pr.testCaseResults.map((tc: any, idx: number) => (
-                              <div
-                                key={idx}
-                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-mono flex items-center justify-between ${
-                                  tc.passed ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'
-                                }`}
-                              >
-                                <span>#{tc.caseNumber} ({tc.isPublic ? 'Pub' : 'Hid'})</span>
-                                <strong>{tc.passed ? 'PASS' : 'FAIL'}</strong>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                Array.isArray(gradeResult.agentReview.testCaseResults) && gradeResult.agentReview.testCaseResults.length > 0 && (
-                  <div className="space-y-2">
-                    <span className="text-xs font-mono font-bold uppercase text-slate-600 block">
-                      C++17 Judge Execution Results (Public + Hidden Suite)
-                    </span>
-                    <div className="grid sm:grid-cols-2 gap-2">
-                      {gradeResult.agentReview.testCaseResults.map((tc: any, idx: number) => (
-                        <div
-                          key={idx}
-                          className={`p-3 rounded-xl border text-xs font-mono flex items-center justify-between ${
-                            tc.passed ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'
-                          }`}
-                        >
-                          <span>
-                            Case #{tc.caseNumber} ({tc.isPublic ? 'Public' : 'Hidden'}): <strong>{tc.passed ? 'PASSED' : tc.status}</strong>
-                          </span>
-                          <span className="text-[10px] opacity-75">{tc.executionTimeMs ?? 0}ms</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )
-              )}
-
-              {/* Saved Submission & Complete Answer Review */}
-              <div className="space-y-4 rounded-2xl border border-slate-200 p-5 bg-slate-50/70">
+              {/* 3. Answered Questions & Review (ONLY Attempted/Answered Items, No Repeats) */}
+              <div className="space-y-3 rounded-2xl border border-slate-200 p-5 bg-slate-50/70">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-800">
-                    Your Saved Submission &amp; Question-by-Question Review ({gradeResult.difficultyMode})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowSubmittedCode((p) => !p)}
-                    className="px-3 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-mono font-bold cursor-pointer"
-                  >
-                    {showSubmittedCode ? 'Hide Submitted C++ Code' : 'View Your Submitted C++ Code'}
-                  </button>
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-800 block">
+                      Answered Questions &amp; Review ({attemptedCount}/{totalTasksCount} Attempted)
+                    </span>
+                    {notAttemptedCount > 0 && (
+                      <span className="text-[11px] font-mono text-slate-500">
+                        Skipped items omitted from review: {unattemptedCodingCount > 0 ? `${unattemptedCodingCount} C++` : ''}
+                        {unattemptedCodingCount > 0 && (unattemptedMcqCount > 0 || !isDescAttempted) ? ' • ' : ''}
+                        {unattemptedMcqCount > 0 ? `${unattemptedMcqCount} MCQ` : ''}
+                        {unattemptedMcqCount > 0 && !isDescAttempted ? ' • ' : ''}
+                        {!isDescAttempted ? '1 Descriptive' : ''}
+                      </span>
+                    )}
+                  </div>
+                  {attemptedCodingRows.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowSubmittedCode((p) => !p)}
+                      className="px-3 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-mono font-bold cursor-pointer"
+                    >
+                      {showSubmittedCode ? 'Hide Submitted C++ Code' : 'View Submitted C++ Code'}
+                    </button>
+                  )}
                 </div>
 
-                {showSubmittedCode && (
+                {showSubmittedCode && attemptedCodingRows.length > 0 && (
                   <pre className="p-4 rounded-2xl bg-slate-950 text-emerald-300 font-mono text-xs overflow-x-auto max-h-72 border border-slate-800">
                     <code>
-                      {gradeResult.agentReview?.submittedCode ||
-                        evalProblems
-                          .map((p, i) => `// === Q${i + 1}: ${p.title} ===\n${codingAnswers[p.id] || ''}`)
-                          .join('\n\n') ||
-                        '// No code submitted'}
+                      {attemptedCodingRows
+                        .map(({ pr }) => `// === C++ Q${pr.problemIndex}: ${pr.title} ===\n${(codingAnswers[pr.problemId] || pr.submittedCode || '').trim()}`)
+                        .join('\n\n')}
                     </code>
                   </pre>
                 )}
 
-                {Array.isArray(gradeResult.questionReviews) && gradeResult.questionReviews.length > 0 && (
-                  <div className="space-y-2.5">
-                    {gradeResult.questionReviews.map((qr, idx) => (
-                      <div
-                        key={qr.id}
-                        className={`p-4 rounded-2xl border text-xs space-y-1.5 ${
-                          qr.isCorrect ? 'bg-emerald-50/60 border-emerald-200' : 'bg-rose-50/60 border-rose-200'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 font-bold">
-                          <span className="text-slate-900">MCQ {idx + 1}: {qr.question}</span>
-                          <span className={qr.isCorrect ? 'text-emerald-700 shrink-0' : 'text-rose-700 shrink-0'}>
-                            {qr.isCorrect ? 'Correct (+5 pts)' : 'Incorrect (0 pts)'}
+                {attemptedCodingRows.map(({ pr, earned, maxPts, verdict }) => (
+                  <div key={pr.problemId} className="p-4 rounded-2xl bg-white border border-slate-200 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-black text-slate-900">
+                          C++ Q{pr.problemIndex}: {pr.title}
+                        </span>
+                        {renderVerdictBadge(verdict)}
+                      </div>
+                      <span className="font-mono font-black text-slate-900">
+                        {earned} / {maxPts} pts
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-600">
+                      <span>Tests: <strong>{pr.testsPassed}/{pr.testsTotal}</strong></span>
+                      <span>&bull;</span>
+                      <span>Big-O: <strong>{pr.analyzedTimeComplexity} / {pr.analyzedSpaceComplexity}</strong> (Target {pr.targetTimeComplexity})</span>
+                    </div>
+                    {Array.isArray(pr.testCaseResults) && pr.testCaseResults.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {pr.testCaseResults.map((tc: any, idx: number) => (
+                          <span
+                            key={idx}
+                            className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold ${
+                              tc.passed ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'
+                            }`}
+                          >
+                            #{tc.caseNumber} {tc.isPublic ? 'Pub' : 'Hid'}: {tc.passed ? 'PASS' : 'FAIL'}
                           </span>
-                        </div>
-                        <div className="font-mono text-[11px] text-slate-700">
-                          Your answer: <strong>{qr.userPick}</strong>
-                          {!qr.isCorrect && qr.correctAnswer && (
-                            <span className="ml-3 text-emerald-800">
-                              Correct answer: <strong>{qr.correctAnswer}</strong>
+                        ))}
+                      </div>
+                    )}
+                    {Array.isArray(pr.reviewNotes) && pr.reviewNotes.length > 0 && (
+                      <p className="text-slate-600 text-[11px]">{pr.reviewNotes[0]}</p>
+                    )}
+                  </div>
+                ))}
+
+                {answeredMcqRows.map(({ qr, idx, earned, maxPts, verdict }) => (
+                  <div
+                    key={qr.id}
+                    className={`p-4 rounded-2xl border text-xs space-y-1.5 ${
+                      qr.isCorrect ? 'bg-emerald-50/60 border-emerald-200' : 'bg-rose-50/60 border-rose-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 font-bold">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-slate-900">MCQ {idx + 1}: {qr.question}</span>
+                        {renderVerdictBadge(verdict)}
+                      </div>
+                      <span className={`font-mono shrink-0 ${qr.isCorrect ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {earned} / {maxPts} pts
+                      </span>
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-700 flex flex-wrap gap-x-4 gap-y-1">
+                      <span>Your answer: <strong>{qr.userPick}</strong></span>
+                      {!qr.isCorrect && qr.correctAnswer && (
+                        <span className="text-emerald-800">
+                          Correct answer: <strong>{qr.correctAnswer}</strong>
+                        </span>
+                      )}
+                    </div>
+                    {qr.explanation && (
+                      <p className="text-slate-600">{qr.explanation}</p>
+                    )}
+                  </div>
+                ))}
+
+                {isDescAttempted && (
+                  <div className="p-4 rounded-2xl bg-white border border-slate-200 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 font-bold text-slate-900 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span>Descriptive: {gradeResult.agentReview?.descriptiveQuestion || evalSession?.descriptivePrompt?.question}</span>
+                        {renderVerdictBadge(descVerdict)}
+                      </div>
+                      <span className="font-mono text-indigo-700 shrink-0">{descEarned} / 10 pts</span>
+                    </div>
+                    <p className="text-slate-700">
+                      <strong>Your Answer:</strong> {descAnswerText}
+                    </p>
+                    <p className="text-slate-600">
+                      <strong>Feedback:</strong> {gradeResult.agentReview?.descriptiveFeedback || 'Evaluated by DoubtTrace rubric.'}
+                    </p>
+                  </div>
+                )}
+
+                {attemptedCount === 0 && (
+                  <p className="text-xs text-slate-500 font-medium py-2">
+                    No questions were attempted in this submission.
+                  </p>
+                )}
+              </div>
+
+              {/* 4. Mistake Vault Sync (Compact Wrong & Unattempted Log — Zero Repeated Essays) */}
+              <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+                <div className="px-4 py-3 bg-amber-50/90 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 font-bold text-amber-950">
+                    <ShieldCheck className="w-4 h-4 text-amber-700" />
+                    <span>
+                      {(gradeResult.misconceptions || []).length > 0
+                        ? `${(gradeResult.misconceptions || []).length} Wrong / Unattempted Item(s) Saved to Mistake Vault`
+                        : 'Mistake Vault: Clean Execution (0 Gaps Logged)'}
+                    </span>
+                  </div>
+                  {onNavigateTab && (gradeResult.misconceptions || []).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('my-space')}
+                      className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer text-[11px]"
+                    >
+                      Open Mistake Vault &rarr;
+                    </button>
+                  )}
+                </div>
+
+                {(gradeResult.misconceptions || []).length > 0 && (
+                  <div className="divide-y divide-slate-100">
+                    {(gradeResult.misconceptions || []).map((dm, idx) => (
+                      <div key={idx} className="px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap text-xs">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[10px] font-mono font-bold text-rose-800 bg-rose-50 px-2 py-0.5 rounded border border-rose-200 uppercase shrink-0">
+                              {dm.misconception}
                             </span>
-                          )}
+                            <span className="font-semibold text-slate-900 truncate">{dm.question}</span>
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-500 flex flex-wrap gap-x-3">
+                            <span>Recorded: <strong className="text-rose-700">{dm.userPick}</strong></span>
+                            <span>&bull;</span>
+                            <span>Study: <strong>{dm.noteId} &bull; {dm.section}</strong></span>
+                          </div>
                         </div>
-                        {qr.explanation && (
-                          <p className="text-slate-600">{qr.explanation}</p>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => onNavigateToNote(dm.noteId)}
+                          className="text-emerald-700 hover:text-emerald-800 font-bold flex items-center gap-1 cursor-pointer shrink-0 text-[11px]"
+                        >
+                          <span>Revisit {dm.noteId}</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
                       </div>
                     ))}
                   </div>
                 )}
-
-                <div className="p-4 rounded-2xl bg-white border border-slate-200 text-xs space-y-1.5">
-                  <div className="flex items-center justify-between font-bold text-slate-900">
-                    <span>Descriptive Prompt: {gradeResult.agentReview?.descriptiveQuestion || evalSession?.descriptivePrompt.question}</span>
-                    <span className="font-mono text-indigo-700 shrink-0">{gradeResult.descriptiveScore} / 10</span>
-                  </div>
-                  <p className="text-slate-700 italic">
-                    <strong>Your Answer:</strong> {gradeResult.agentReview?.descriptiveAnswer || descriptiveAnswer || 'No response written'}
-                  </p>
-                  <p className="text-slate-600">
-                    <strong>Agent Rubric Review:</strong> {gradeResult.agentReview.descriptiveFeedback}
-                  </p>
-                </div>
               </div>
 
-              {/* Agent Reasoning Trace (Auditable Tool Calls) */}
+              {/* Optional Collapsible Agent Pipeline Trace (Collapsed by Default) */}
               <div className="rounded-2xl border border-slate-200 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setShowAgentTrace((p) => !p)}
-                  className="w-full px-5 py-3 bg-slate-100 hover:bg-slate-200/70 flex items-center justify-between text-xs font-mono font-bold text-slate-800 cursor-pointer"
+                  className="w-full px-4 py-2.5 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-[11px] font-mono font-bold text-slate-600 cursor-pointer"
                 >
                   <span className="flex items-center gap-2">
-                    <Cpu className="w-4 h-4 text-emerald-600" />
-                    DoubtTrace Agent Decision &amp; Tool Execution Trace ({gradeResult.agentTrace.length} Steps)
+                    <Cpu className="w-3.5 h-3.5 text-emerald-600" />
+                    Agent Execution Trace ({gradeResult.agentTrace.length} Steps)
                   </span>
-                  {showAgentTrace ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                  {showAgentTrace ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </button>
                 {showAgentTrace && (
-                  <div className="p-4 bg-white space-y-2.5">
+                  <div className="p-3.5 bg-white space-y-2 border-t border-slate-100">
                     {gradeResult.agentTrace.map((st) => (
-                      <div key={st.step} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                      <div key={st.step} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-0.5">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="font-mono font-bold text-slate-900">
                             Step {st.step}: {st.phase}
                           </span>
                           <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-200 text-slate-700">
-                            Tool: {st.tool}
+                            {st.tool}
                           </span>
                         </div>
-                        <p className="text-slate-700">{st.decision}</p>
+                        <p className="text-slate-600">{st.decision}</p>
                       </div>
                     ))}
                   </div>
                 )}
               </div>
+            </>
+            );
+          })()}
 
-              {/* Diagnosed Gaps & Mistake Vault Sync */}
-              <div className="space-y-4">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-700">
-                    DoubtTrace Root-Cause Analysis &amp; Mistake Vault:
-                  </span>
-                </div>
-
-                {gradeResult.misconceptions.length === 0 ? (
-                  <div className="p-6 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-2">
-                    <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
-                    <h4 className="text-base font-bold text-slate-900">Clean C++17 &amp; Conceptual Execution!</h4>
-                    <p className="text-xs text-slate-700 font-medium">
-                      Zero coding bugs or quiz misconceptions detected in this evaluation.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {onNavigateTab && (
-                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-amber-950">
-                          All {gradeResult.misconceptions.length} diagnosed gap(s) saved automatically to <strong>My Space &rarr; Mistake Vault</strong>.
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onNavigateTab('my-space')}
-                          className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer"
-                        >
-                          Open Mistake Vault &rarr;
-                        </button>
-                      </div>
-                    )}
-                    {gradeResult.misconceptions.map((dm, idx) => (
-                      <div key={idx} className="bg-rose-50/70 p-5 rounded-2xl border border-rose-200 space-y-2.5">
-                        <div className="flex items-start justify-between gap-4 flex-wrap">
-                          <div className="space-y-1">
-                            <span className="text-[10px] font-mono font-bold text-rose-800 bg-rose-100 px-2 py-0.5 rounded border border-rose-200 uppercase">
-                              Gap: {dm.misconception}
-                            </span>
-                            <h5 className="text-xs font-bold text-slate-900">{dm.question}</h5>
-                          </div>
-                          <span className="text-xs font-mono text-rose-700 font-bold">
-                            Recorded: <strong className="line-through">{dm.userPick}</strong>
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-700 leading-relaxed font-medium">{dm.explanation}</p>
-                        <div className="pt-2 border-t border-rose-100 flex items-center justify-between text-xs">
-                          <span className="text-slate-600 font-mono text-[11px]">
-                            Recommended Study: <strong>{dm.noteId} &bull; {dm.section}</strong>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => onNavigateToNote(dm.noteId)}
-                            className="text-emerald-700 hover:text-emerald-800 font-bold flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <span>Revisit Note {dm.noteId}</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+          {gradeResult && (
+            <>
 
               {/* HITL Dispute Checkpoint */}
               {gradeResult.attemptId && (

@@ -131,6 +131,8 @@ const AppContent: React.FC = () => {
   const [activeProblemId, setActiveProblemId] = useState<string>('ARR-001');
   const [visualizerCode, setVisualizerCode] = useState<string>('');
   const [visualizerInput, setVisualizerInput] = useState<string>('');
+  const [settingsSection, setSettingsSection] = useState<'profile' | 'pro'>('profile');
+  const [settingsSectionNonce, setSettingsSectionNonce] = useState<number>(0);
 
   const handleOpenProblem = (problemId: string) => {
     setActiveProblemId(problemId);
@@ -141,6 +143,12 @@ const AppContent: React.FC = () => {
     setVisualizerCode(code);
     setVisualizerInput(input);
     setCurrentTab('visualizer');
+  };
+
+  const handleOpenProSettings = () => {
+    setSettingsSection('pro');
+    setSettingsSectionNonce((n) => n + 1);
+    setCurrentTab('profile-settings');
   };
 
   // Restore active Supabase session (in-memory only, no localStorage)
@@ -419,6 +427,7 @@ const AppContent: React.FC = () => {
   // If user is authenticated, render the Student Learning Environment
   if (user) {
     const data = dashboardData || createInitialStudentData(user.id, user.email, user.name);
+    const isProMember = Boolean(data.preferences?.isProMember);
     const activeScope = data.email || data.studentId;
     const scopedNotes = loadCompletedNotes(activeScope);
     const scopedSolved = loadSolvedProblemIds(activeScope);
@@ -481,6 +490,7 @@ const AppContent: React.FC = () => {
                 }}
                 userName={user.name}
                 userEmail={user.email}
+                isProMember={isProMember}
                 onSignOut={handleSignOut}
                 onClose={() => setIsSidebarOpen(false)}
               />
@@ -584,6 +594,7 @@ const AppContent: React.FC = () => {
           {currentTab === 'coding-lab' && (
             <CodingLabView
               initialProblemId={activeProblemId}
+              isProMember={isProMember}
               onNavigateToNote={handleNavigateToNote}
               onNavigateTab={handleSelectTab}
               onOpenVisualizer={handleOpenVisualizer}
@@ -596,6 +607,8 @@ const AppContent: React.FC = () => {
               initialCode={visualizerCode}
               initialInput={visualizerInput}
               problemId={activeProblemId}
+              isProMember={isProMember}
+              onOpenProUpgrade={handleOpenProSettings}
               onNavigateTab={handleSelectTab}
             />
           )}
@@ -604,6 +617,8 @@ const AppContent: React.FC = () => {
             <ProfileSettingsView
               user={user}
               dashboardData={dashboardData}
+              initialSection={settingsSection}
+              sectionNavNonce={settingsSectionNonce}
               onUpdateUser={(updated) => {
                 setUser(updated);
                 saveProfile(updated);
@@ -648,7 +663,7 @@ const AppContent: React.FC = () => {
       />
 
       {/* 3. Main Landing Experience */}
-      <main className="flex-1 max-w-7xl mx-auto px-6 w-full relative z-10 space-y-16">
+      <main className="flex-1 max-w-7xl mx-auto px-6 w-full relative z-10 space-y-6">
 
         {/* 1. Hero: Personal Teacher vs Static Website with the ONE Get Started for Free button */}
         <LandingHero

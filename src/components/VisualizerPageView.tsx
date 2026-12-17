@@ -10,7 +10,12 @@ import {
   ChevronRight,
   Zap,
   Keyboard,
-  Terminal
+  Terminal,
+  Crown,
+  Lock,
+  ArrowLeft,
+  Sparkles,
+  Layers
 } from 'lucide-react';
 import { NavigationTab } from '../types';
 import { traceCppCode, TraceStep } from '../services/cppTracerEngine';
@@ -20,20 +25,22 @@ interface VisualizerPageViewProps {
   initialCode?: string;
   initialInput?: string;
   problemId?: string;
+  isProMember?: boolean;
+  onOpenProUpgrade?: () => void;
   onNavigateTab: (tab: NavigationTab) => void;
 }
 
 export const VisualizerPageView: React.FC<VisualizerPageViewProps> = ({
   initialCode,
   initialInput = '',
-  problemId = 'ARR-001'
+  problemId = 'ARR-001',
+  isProMember = false,
+  onOpenProUpgrade,
+  onNavigateTab
 }) => {
   const currentProblem = getProblemById(problemId) || getProblemById('ARR-001')!;
 
-  const defaultCode =
-    initialCode ||
-    currentProblem.starterCode ||
-    `#include <iostream>
+  const PRO_DEMO_CODE = `#include <iostream>
 #include <vector>
 using namespace std;
 
@@ -61,10 +68,15 @@ int main() {
     return 0;
 }`;
 
-  const defaultInput =
-    initialInput ||
-    (currentProblem.testCases && currentProblem.testCases[0]?.input) ||
-    '5\n10 1 7 6 8';
+  const PRO_DEMO_INPUT = '5\n10 1 7 6 8';
+
+  const defaultCode = isProMember
+    ? initialCode || currentProblem.starterCode || PRO_DEMO_CODE
+    : PRO_DEMO_CODE;
+
+  const defaultInput = isProMember
+    ? initialInput || (currentProblem.testCases && currentProblem.testCases[0]?.input) || PRO_DEMO_INPUT
+    : PRO_DEMO_INPUT;
 
   const [code, setCode] = useState<string>(defaultCode);
   const [stdinInput, setStdinInput] = useState<string>(defaultInput);
@@ -88,18 +100,17 @@ int main() {
     setIsPlaying(false);
   };
 
-  // Synchronize when initial props change
+  // Synchronize when initial props or Pro tier change
   useEffect(() => {
-    if (initialCode) {
-      setCode(initialCode);
-      setDraftCode(initialCode);
-    }
-    if (initialInput) {
-      setStdinInput(initialInput);
-      setDraftInput(initialInput);
-    }
-    handleRetrace(initialCode || defaultCode, initialInput || defaultInput);
-  }, [initialCode, initialInput]);
+    const nextCode = isProMember ? initialCode || defaultCode : PRO_DEMO_CODE;
+    const nextInput = isProMember ? initialInput || defaultInput : PRO_DEMO_INPUT;
+    setCode(nextCode);
+    setDraftCode(nextCode);
+    setStdinInput(nextInput);
+    setDraftInput(nextInput);
+    if (!isProMember) setIsEditMode(false);
+    handleRetrace(nextCode, nextInput);
+  }, [initialCode, initialInput, isProMember]);
 
   const handleRunVisualization = () => {
     setCode(draftCode);
@@ -200,10 +211,102 @@ int main() {
   const activeStackFrame = activeStep.stackFrames[0] || { name: 'main', variables: [] };
 
   return (
-    <div className="flex-1 py-4 sm:py-6 px-3 sm:px-6 max-w-7xl mx-auto w-full font-sans select-none space-y-4 animate-in fade-in duration-300">
-      
-      {/* 1. UPSIDE SLIDING EDIT DRAWER (Sleek Blue Tech Style) */}
-      {isEditMode && (
+    <div className="flex-1 py-4 sm:py-6 px-3 sm:px-6 max-w-7xl mx-auto w-full font-sans select-none space-y-5 animate-in fade-in duration-300">
+
+      {/* 0. TRACEON PRO FEATURE BANNER + DEMO INDICATOR (Shown when not Pro) */}
+      {!isProMember && (
+        <div className="space-y-3">
+          <div className="w-full bg-slate-950 text-white rounded-3xl border-2 border-amber-500/40 shadow-xl p-6 sm:p-8 relative overflow-hidden space-y-5">
+            <div className="absolute -right-16 -top-16 w-72 h-72 bg-amber-500/15 rounded-full blur-3xl pointer-events-none" />
+            <div className="absolute -left-16 -bottom-16 w-64 h-64 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
+
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+              <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-xs font-mono font-black uppercase tracking-wider">
+                <Crown className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
+                <span>TraceON Pro Feature</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-slate-300 text-[11px] font-mono font-bold">
+                <Lock className="w-3.5 h-3.5 text-amber-400" />
+                <span>Pro Tier Required for Custom Code</span>
+              </span>
+            </div>
+
+            <div className="relative z-10 space-y-2.5 max-w-3xl">
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+                Interactive C++ Memory &amp; Pointer Visualizer
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                Custom C++17 code &amp; Coding Lab memory tracing is reserved for <strong className="text-amber-300">TraceON Pro</strong> users. Explore the live interactive sample demo below to see how stack frames, array RAM tiles, and step-by-step execution work when you upgrade.
+              </p>
+            </div>
+
+            <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {[
+                {
+                  icon: Layers,
+                  title: 'Stack & Heap Frames',
+                  desc: 'Inspect local variables, pointers, and dynamic objects frame by frame.'
+                },
+                {
+                  icon: Terminal,
+                  title: 'Line-by-Line Stepper',
+                  desc: 'Step forward/backward through C++ control flow with live stdin.'
+                },
+                {
+                  icon: Sparkles,
+                  title: 'RAM Address & Hex Tiles',
+                  desc: 'Visualize contiguous array indices and memory address offsets.'
+                }
+              ].map((item, idx) => {
+                const Icon = item.icon;
+                return (
+                  <div
+                    key={idx}
+                    className="p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-1"
+                  >
+                    <Icon className="w-4 h-4 text-amber-400" />
+                    <div className="text-xs font-black text-white">{item.title}</div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">{item.desc}</p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="relative z-10 pt-1 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => (onOpenProUpgrade ? onOpenProUpgrade() : onNavigateTab('profile-settings'))}
+                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-mono text-xs font-black shadow-lg shadow-amber-500/20 flex items-center gap-2 cursor-pointer transition-all"
+              >
+                <Crown className="w-4 h-4" />
+                <span>Unlock in Profile &amp; Settings &rarr; TraceON Pro</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigateTab('coding-lab')}
+                className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-mono text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back to Coding Lab</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="px-4 py-2.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+            <span className="font-bold flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-amber-600" />
+              <span>Interactive Pro Demo Preview &bull; Step through the sample Min/Max C++17 trace below</span>
+            </span>
+            <span className="text-[11px] font-bold text-amber-800">
+              Custom code editing locked (PRO)
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* 1. UPSIDE SLIDING EDIT DRAWER (Sleek Blue Tech Style — Pro Unlocked) */}
+      {isProMember && isEditMode && (
         <div className="bg-[#0f172a] text-slate-100 rounded-2xl border border-blue-900/80 p-4 sm:p-6 shadow-2xl space-y-4 animate-in slide-in-from-top-4 duration-200 ring-1 ring-blue-500/20">
           <div className="flex items-center justify-between border-b border-blue-900/60 pb-3">
             <div className="flex items-center gap-2">
@@ -268,13 +371,13 @@ int main() {
 
       {/* 2. MAIN VISUALIZER CARD (Full-Width Stepper Deck + Expansive Visualizer Stage) */}
       <div className="bg-white border border-slate-300 rounded-2xl shadow-md overflow-hidden">
-        
+
         {/* ===============================================================
             MASTER EXECUTION CONTROL DECK (TOP FULL-WIDTH STEPPER BAR)
             Placed prominently where the user can see code & whole visualization!
             =============================================================== */}
         <div className="bg-slate-50 border-b border-slate-200 p-3 sm:px-6 flex flex-col md:flex-row items-center justify-between gap-3 shadow-2xs select-none">
-          
+
           {/* Group 1: 3D Physical Mechanical Stepper Buttons & Auto-Play */}
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
@@ -324,11 +427,10 @@ int main() {
             <button
               onClick={handleTogglePlay}
               disabled={currentStepIdx >= totalSteps - 1 && !isPlaying}
-              className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
-                isPlaying
-                  ? 'bg-amber-100 border-amber-400 text-amber-900 border-b-2 border-b-amber-500 shadow-2xs animate-pulse'
-                  : 'bg-white border-slate-300 border-b-2 border-b-slate-400 text-slate-700 hover:bg-slate-100 shadow-2xs'
-              }`}
+              className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${isPlaying
+                ? 'bg-amber-100 border-amber-400 text-amber-900 border-b-2 border-b-amber-500 shadow-2xs animate-pulse'
+                : 'bg-white border-slate-300 border-b-2 border-b-slate-400 text-slate-700 hover:bg-slate-100 shadow-2xs'
+                }`}
               title={isPlaying ? 'Pause Auto-Play' : 'Auto-Step through execution'}
             >
               {isPlaying ? (
@@ -384,18 +486,40 @@ int main() {
               <span>← / →</span>
             </div>
 
-            {/* "Edit Code" Master Button */}
+            {/* "Edit Code" Master Button (Gated in Demo Preview unless Pro) */}
             <button
               onClick={() => {
+                if (!isProMember) {
+                  if (onOpenProUpgrade) onOpenProUpgrade();
+                  else onNavigateTab('profile-settings');
+                  return;
+                }
                 setDraftCode(code);
                 setDraftInput(stdinInput);
                 setIsEditMode((prev) => !prev);
               }}
-              className="px-3 py-1.5 rounded-lg border border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100 text-xs font-mono font-bold transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
-              title="Edit C++ source code & input"
+              className={`px-3 py-1.5 rounded-lg border text-xs font-mono font-bold transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs ${
+                isProMember
+                  ? 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
+                  : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+              }`}
+              title={
+                isProMember
+                  ? 'Edit C++ source code & input'
+                  : 'Upgrade to TraceON Pro to edit & trace custom C++ code'
+              }
             >
-              <Pencil className="w-3.5 h-3.5 text-sky-700" />
-              <span>Edit Code</span>
+              {isProMember ? (
+                <>
+                  <Pencil className="w-3.5 h-3.5 text-sky-700" />
+                  <span>Edit Code</span>
+                </>
+              ) : (
+                <>
+                  <Crown className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Edit Code &bull; PRO</span>
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -406,13 +530,13 @@ int main() {
             RIGHT: Expansive Real-Time 3D Data Structure Stage (67% width)
             =============================================================== */}
         <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[600px] divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-          
+
           {/* ===============================================================
               LEFT PANEL (4 COLS): DARK C++ CODE IDE
               =============================================================== */}
           <div className="lg:col-span-4 p-4 sm:p-5 flex flex-col justify-between bg-[#0b1324] text-slate-100 border-r border-slate-800">
             <div className="space-y-3">
-              
+
               <div className="flex items-center justify-between text-xs pb-1.5 border-b border-slate-800/80">
                 <span className="font-mono font-bold text-sky-300 flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
@@ -435,13 +559,12 @@ int main() {
                     return (
                       <div
                         key={lineNum}
-                        className={`flex items-center min-h-[22px] transition-all duration-200 ${
-                          isExecuted
-                            ? 'bg-[#064e3b]/40 border-l-4 border-emerald-400 text-emerald-100 font-semibold'
-                            : isNext
+                        className={`flex items-center min-h-[22px] transition-all duration-200 ${isExecuted
+                          ? 'bg-[#064e3b]/40 border-l-4 border-emerald-400 text-emerald-100 font-semibold'
+                          : isNext
                             ? 'bg-[#881337]/40 border-l-4 border-rose-500 text-rose-100 font-semibold'
                             : 'hover:bg-slate-800/40 text-slate-300'
-                        }`}
+                          }`}
                       >
                         {/* Animated Arrow Gutter */}
                         <div className="w-7 flex-shrink-0 flex items-center justify-center select-none text-base font-bold leading-none">
@@ -465,26 +588,24 @@ int main() {
 
                         {/* Line Number */}
                         <span
-                          className={`w-7 text-right pr-2 select-none text-[11px] flex-shrink-0 font-mono ${
-                            isExecuted
-                              ? 'text-emerald-400 font-bold'
-                              : isNext
+                          className={`w-7 text-right pr-2 select-none text-[11px] flex-shrink-0 font-mono ${isExecuted
+                            ? 'text-emerald-400 font-bold'
+                            : isNext
                               ? 'text-rose-400 font-bold'
                               : 'text-slate-600'
-                          }`}
+                            }`}
                         >
                           {lineNum}
                         </span>
 
                         {/* Code Content */}
                         <span
-                          className={`whitespace-pre font-mono text-[11.5px] pr-2 ${
-                            isExecuted
-                              ? 'text-emerald-100'
-                              : isNext
+                          className={`whitespace-pre font-mono text-[11.5px] pr-2 ${isExecuted
+                            ? 'text-emerald-100'
+                            : isNext
                               ? 'text-rose-100'
                               : 'text-slate-200'
-                          }`}
+                            }`}
                         >
                           {line || ' '}
                         </span>
@@ -531,10 +652,10 @@ int main() {
               =============================================================== */}
           <div className="lg:col-span-8 p-4 sm:p-6 bg-white flex flex-col justify-between space-y-5">
             <div className="space-y-5">
-              
+
               {/* Row 1: Program Input (stdin) & Output (stdout) Streams */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                
+
                 {/* Program Input Box */}
                 <div className="space-y-1">
                   <div className="text-[11px] font-sans text-slate-700 font-bold flex items-center gap-1">
@@ -580,10 +701,10 @@ int main() {
 
               {/* Row 3: 3D Stack Frame Box (#eaf2fa background with 3D Depth) & Heap Space */}
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-                
+
                 {/* Stack Main Frame (Takes 8 of 12 cols in wide view) */}
                 <div className="xl:col-span-8 bg-[#eaf2fa] border border-[#bcd4ed] shadow-[0_4px_0_0_#9bbddb,0_6px_14px_rgba(0,0,0,0.03)] rounded-2xl p-4 space-y-3.5">
-                  
+
                   {/* Frame Header */}
                   <div className="flex items-center justify-between font-sans text-xs font-bold text-slate-800 pb-2 border-b border-[#ccdff2]">
                     <div className="flex items-center gap-2">
@@ -632,7 +753,7 @@ int main() {
                                 <div className="flex items-end gap-2.5 min-w-max p-1">
                                   {v.arrayElements.map((val, i) => {
                                     const isHighlighted = v.highlightIndices?.includes(i);
-                                    
+
                                     // Detect dynamic pointer markers pointing to this index (e.g. i=0, left=0, minVal, etc.)
                                     const matchingMarkers = (v.pointerMarkers || []).filter(
                                       (m) => m.targetIndex === i
@@ -662,11 +783,10 @@ int main() {
                                         <div
                                           onMouseEnter={() => setHoveredCell({ varName: v.name, index: i, val })}
                                           onMouseLeave={() => setHoveredCell(null)}
-                                          className={`w-full flex flex-col items-center rounded-xl border transition-all duration-200 select-none cursor-pointer ${
-                                            isHighlighted
-                                              ? 'scale-105 bg-amber-50 border-amber-400 shadow-[0_6px_12px_rgba(245,158,11,0.25)] ring-2 ring-amber-400'
-                                              : 'bg-white border-slate-300 shadow-[0_3px_0_0_#cbd5e1] hover:-translate-y-0.5 hover:shadow-[0_5px_0_0_#94a3b8]'
-                                          }`}
+                                          className={`w-full flex flex-col items-center rounded-xl border transition-all duration-200 select-none cursor-pointer ${isHighlighted
+                                            ? 'scale-105 bg-amber-50 border-amber-400 shadow-[0_6px_12px_rgba(245,158,11,0.25)] ring-2 ring-amber-400'
+                                            : 'bg-white border-slate-300 shadow-[0_3px_0_0_#cbd5e1] hover:-translate-y-0.5 hover:shadow-[0_5px_0_0_#94a3b8]'
+                                            }`}
                                         >
                                           {/* Index Header */}
                                           <div className="text-[10px] font-mono text-slate-500 font-bold pt-1 pb-0.5">
